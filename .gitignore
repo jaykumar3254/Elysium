@@ -1,0 +1,28 @@
+# Java
+*.class
+*.jar
+
+# Maven
+target/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Environment
+.env
+
+# Build
+out/
+
+# Temporary
+tmp/
+temp/
