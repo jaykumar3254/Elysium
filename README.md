@@ -38,6 +38,7 @@ The project is designed to help us understand:
 - Docker deployment
 - Cloud deployment
 - Benchmarking
+- Dashboard
 
 ## Technology Stack
 
