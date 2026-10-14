@@ -1,6 +1,6 @@
-# Lunabase Documentation
+# Elysium Documentation
 
-This directory contains technical documentation and specifications for Lunabase across development phases.
+This directory contains technical documentation and specifications for Elysium across development phases.
 
 ## Structure
 
