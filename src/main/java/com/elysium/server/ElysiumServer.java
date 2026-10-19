@@ -3,6 +3,7 @@ package com.elysium.server;
 
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.net.Socket;
 
 public class ElysiumServer implements AutoCloseable {
 
@@ -29,6 +30,23 @@ public class ElysiumServer implements AutoCloseable {
                         + serverSocket.getLocalPort());
     }
 
+    public void acceptOneConnection() throws IOException {
+        if (serverSocket == null || serverSocket.isClosed()) {
+            throw new IllegalStateException(
+                    "Start the server before accepting connections");
+        }
+
+        System.out.println("Waiting for a client connection...");
+
+        try (Socket clientSocket = serverSocket.accept()) {
+            System.out.println(
+                    "Client connected from "
+                            + clientSocket.getRemoteSocketAddress());
+        }
+
+        System.out.println("Client connection closed.");
+    }
+
     @Override
     public void close() throws IOException {
         if (serverSocket != null && !serverSocket.isClosed()) {
@@ -42,14 +60,10 @@ public class ElysiumServer implements AutoCloseable {
 
         try (ElysiumServer server = new ElysiumServer(port)) {
             server.start();
-            System.out.println(
-                    "Press Ctrl+C to stop the server process.");
-            Thread.currentThread().join();
+            server.acceptOneConnection();
         } catch (IOException e) {
             System.err.println(
-                    "Failed to start or run server: " + e.getMessage());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+                    "Server error: " + e.getMessage());
         }
     }
 }
