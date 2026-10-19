@@ -53,4 +53,28 @@ class MemoryStoreTest {
     void existsShouldReturnFalseForMissingKey() {
         assertFalse(store.exists("missing"));
     }
+    @Test
+void setShouldStoreValue() {
+    store.set("name", "Elysium");
+
+    assertEquals("Elysium", store.get("name"));
+}
+
+@Test
+void setShouldOverwriteExistingValue() {
+    store.set("name", "OldValue");
+
+    store.set("name", "NewValue");
+
+    assertEquals("NewValue", store.get("name"));
+}
+
+@Test
+void setShouldStoreMultipleKeysIndependently() {
+    store.set("name", "Elysium");
+    store.set("version", "1.0");
+
+    assertEquals("Elysium", store.get("name"));
+    assertEquals("1.0", store.get("version"));
+}
 }
