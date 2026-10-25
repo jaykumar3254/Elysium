@@ -4,6 +4,8 @@ package com.elysium.server;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.io.PrintWriter;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -45,7 +47,12 @@ public class ElysiumServer implements AutoCloseable {
              BufferedReader reader = new BufferedReader(
                      new InputStreamReader(
                              clientSocket.getInputStream(),
-                             StandardCharsets.UTF_8))) {
+                             StandardCharsets.UTF_8));
+             PrintWriter writer = new PrintWriter(
+                     new OutputStreamWriter(
+                             clientSocket.getOutputStream(),
+                             StandardCharsets.UTF_8),
+                     true)) {
 
             System.out.println(
                     "Client connected from "
@@ -54,6 +61,10 @@ public class ElysiumServer implements AutoCloseable {
             String line;
             while ((line = reader.readLine()) != null) {
                 System.out.println("Received: " + line);
+
+                if ("HELLO".equalsIgnoreCase(line.trim())) {
+                    writer.println("WORLD");
+                }
             }
         }
 
