@@ -6,6 +6,7 @@ import java.net.ServerSocket;
 import org.junit.jupiter.api.AfterEach;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -160,6 +161,40 @@ class ClientServerIntegrationTest {
             assertEquals("val1", server.getExecutor().getDataStore().get("key1"));
             assertEquals("val2", server.getExecutor().getDataStore().get("key2"));
         }
+    }
+
+    @Test
+    void shouldHandleQuitCommandGracefully() throws IOException, InterruptedException {
+        try (ElysiumClient client = new ElysiumClient("127.0.0.1", testPort)) {
+            client.connect();
+            String response = client.sendAndReceive("QUIT");
+            assertEquals("OK", response);
+            assertNull(client.receive());
+        }
+        serverThread.join(2000);
+        assertFalse(serverThread.isAlive());
+    }
+
+    @Test
+    void shouldIgnoreEmptyOrWhitespaceLines() throws IOException {
+        try (ElysiumClient client = new ElysiumClient("127.0.0.1", testPort)) {
+            client.connect();
+            client.send("");
+            client.send("   ");
+            client.send("SET test:key test:val");
+            assertEquals("OK", client.receive());
+            assertEquals("test:val", client.sendAndReceive("GET test:key"));
+        }
+    }
+
+    @Test
+    void shouldHandleAbruptClientDisconnectionGracefully() throws IOException, InterruptedException {
+        try (ElysiumClient client = new ElysiumClient("127.0.0.1", testPort)) {
+            client.connect();
+            // Close abruptly without sending data
+        }
+        serverThread.join(2000);
+        assertFalse(serverThread.isAlive());
     }
 
     private int findFreePort() throws IOException {

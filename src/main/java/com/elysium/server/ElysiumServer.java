@@ -6,8 +6,10 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 
@@ -39,7 +41,9 @@ public class ElysiumServer implements AutoCloseable {
             throw new IllegalStateException("Server is already running");
         }
 
-        serverSocket = new ServerSocket(port);
+        serverSocket = new ServerSocket();
+        serverSocket.setReuseAddress(true);
+        serverSocket.bind(new InetSocketAddress(port));
         System.out.println(
                 "ElysiumServer started on port "
                         + serverSocket.getLocalPort());
@@ -53,30 +57,43 @@ public class ElysiumServer implements AutoCloseable {
 
         System.out.println("Waiting for a client connection...");
 
-        try (Socket clientSocket = serverSocket.accept();
-             BufferedReader reader = new BufferedReader(
-                     new InputStreamReader(
-                             clientSocket.getInputStream(),
-                             StandardCharsets.UTF_8));
-             PrintWriter writer = new PrintWriter(
-                     new OutputStreamWriter(
-                             clientSocket.getOutputStream(),
-                             StandardCharsets.UTF_8),
-                     true)) {
-
+        try (Socket clientSocket = serverSocket.accept()) {
             System.out.println(
                     "Client connected from "
                             + clientSocket.getRemoteSocketAddress());
 
-            String line;
-            while ((line = reader.readLine()) != null) {
-                System.out.println("Received: " + line);
+            try (BufferedReader reader = new BufferedReader(
+                         new InputStreamReader(
+                                 clientSocket.getInputStream(),
+                                 StandardCharsets.UTF_8));
+                 PrintWriter writer = new PrintWriter(
+                         new OutputStreamWriter(
+                                 clientSocket.getOutputStream(),
+                                 StandardCharsets.UTF_8),
+                         true)) {
 
-                if ("HELLO".equalsIgnoreCase(line.trim())) {
-                    writer.println("WORLD");
-                } else {
-                    writer.println(executor.execute(line));
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    String trimmed = line.trim();
+                    if (trimmed.isEmpty()) {
+                        continue;
+                    }
+
+                    System.out.println("Received: " + line);
+
+                    if ("QUIT".equalsIgnoreCase(trimmed) || "EXIT".equalsIgnoreCase(trimmed)) {
+                        writer.println("OK");
+                        break;
+                    }
+
+                    if ("HELLO".equalsIgnoreCase(trimmed)) {
+                        writer.println("WORLD");
+                    } else {
+                        writer.println(executor.execute(line));
+                    }
                 }
+            } catch (SocketException e) {
+                System.out.println("Client disconnected: " + e.getMessage());
             }
         }
 

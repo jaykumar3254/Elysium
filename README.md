@@ -2,82 +2,226 @@
 
 **A Redis-Inspired In-Memory Key-Value Database Built in Java**
 
-Elysium is an educational database project that aims to implement the core concepts behind an in-memory key-value store. The project is developed from scratch using Java, with a focus on data structures, networking, concurrency, memory management, persistence, and performance.
+Elysium is an educational in-memory key-value database project built from scratch in Java. Inspired by Redis, Elysium explores the internal mechanics of high-performance databases, focusing on data structures, TCP networking, protocol parsing, memory management, concurrency, persistence, and automated testing.
 
-## Project Objective
+---
 
-The primary objective of Elysium is to understand how an in-memory database works internally by building a simplified Redis-inspired system. The project aims to provide a lightweight database that accepts commands from clients, stores data in memory, and eventually supports persistence, monitoring, and concurrent connections.
+## Current Status: Milestone 1 — Working MVP (Phases 1–4 Completed)
 
-## Why Elysium?
+The project has achieved its **Milestone 1 Working MVP (Tasks 1–30)**. Clients can establish TCP connections to the server, execute fundamental database operations (`SET`, `GET`, `EXISTS`, `DEL`, `QUIT`, `HELLO`), receive standardized responses (`OK`, `(nil)`, integers, error messages), and run complete data lifecycles over standard TCP sockets.
 
-- Learn the internal architecture of an in-memory database.
-- Understand Java collections, JVM memory management, and concurrency.
-- Implement client-server communication using TCP sockets.
-- Explore data persistence, memory limits, and eviction strategies.
-- Measure performance through repeatable benchmarks.
-- Practice software engineering workflows, automated testing, and containerization.
+### Implemented Features (Milestone 1)
 
-## Planned Features
+- **In-Memory Storage Engine:**
+  - High-performance `DataStore` abstraction backed by `MemoryStore` (`ConcurrentHashMap`).
+  - Memory-footprint experimentation and benchmarking suite (`MemoryExperiment`).
+- **Command Architecture:**
+  - Command parsing and tokenization (`CommandParser`) supporting multi-word string values.
+  - Command model (`Command`, `CommandType`) supporting `SET`, `GET`, `DEL`, `EXISTS`, `QUIT`, and `HELLO`.
+  - Execution pipeline (`CommandExecutor`) connecting protocol input to storage.
+- **Protocol & Response Formatting:**
+  - Standardized response formatting (`Response`) matching Redis conventions (`OK`, `(nil)`, integer values, `ERR <message>`).
+- **TCP Client-Server Networking:**
+  - Robust TCP socket server (`ElysiumServer`) default-listening on port `6379`.
+  - Address reuse (`SO_REUSEADDR`) for rapid restarting without port collisions.
+  - Graceful disconnection handling (`SocketException` handling, blank-line tolerance, clean `QUIT`/`EXIT` disconnection).
+- **Client SDK:**
+  - Full-featured TCP client (`ElysiumClient` and `LunabaseClient` alias).
+  - Built-in end-to-end MVP demonstration flow (`runMvpFlow()`).
+- **Testing & Verification:**
+  - 73 automated unit and integration tests covering data structures, parsing, executors, protocol formatting, client-server networking, and socket lifecycles.
 
-- **Key-Value Operations:** SET, GET, DEL, and EXISTS.
-- **Numeric Operations:** INCR and DECR.
-- **Multiple Data Types:** Strings, Lists, Sets, and Hashes.
-- **TCP Networking:** Client-server communication over TCP sockets.
-- **Concurrency:** Support multiple simultaneous client connections.
-- **TTL and Expiration:** Automatically expire keys after a configured duration.
-- **Memory Management:** Track memory usage and implement configurable limits with LRU eviction.
-- **Persistence:** Save and recover state using snapshots and a Write-Ahead Log (WAL).
-- **Monitoring:** Expose runtime statistics through a monitoring API and dashboard.
-- **Benchmarking:** Measure throughput, latency, CPU usage, and memory consumption.
-- **Deployment:** Package the application with Docker and establish CI/CD workflows.
+---
 
-These features represent the project roadmap; they are not all implemented yet.
+## Planned Roadmap
+
+| Phase | Milestone | Focus Area | Status |
+|---|---|---|---|
+| Phase 1 | Project Foundation | Maven, Git setup, directory skeleton | Completed |
+| Phase 2 | Storage Engine | `DataStore`, `MemoryStore`, memory experiments | Completed |
+| Phase 3 | Basic Networking | TCP Sockets, `ElysiumServer`, `ElysiumClient` | Completed |
+| Phase 4 | **Milestone 1: Working MVP** | Parser, Executor, `SET`, `GET`, `DEL`, `EXISTS`, Response protocol | **Completed** |
+| Phase 5 | Multiple Clients & Concurrency | Multi-threaded client handling, thread pools | Upcoming |
+| Phase 6 | Numeric Operations | `INCR`, `DECR`, atomic operations | Planned |
+| Phase 7 | Complex Data Structures | Lists, Sets, Hashes | Planned |
+| Phase 8 | Key Expiration & TTL | Time-to-live, active and passive eviction | Planned |
+| Phase 9 | Persistence & Durability | Snapshots (RDB) and Write-Ahead Log (WAL / AOF) | Planned |
+| Phase 10 | Eviction & Limits | Max memory limits, LRU eviction policies | Planned |
+| Phase 11 | Monitoring & Dashboard | Metrics API, web dashboard | Planned |
+| Phase 12 | Benchmarking & Profiling | JMH, latency benchmarks, stress testing | Planned |
+| Phase 13 | Containerization & CI/CD | Docker, GitHub Actions pipeline | Planned |
+
+---
 
 ## Technology Stack
 
 | Technology | Purpose |
 |---|---|
-| Java | Core application and database implementation |
-| Maven | Dependency management and build automation |
-| JUnit 5 | Unit and integration testing |
-| Git and GitHub | Version control and collaboration |
-| GitHub Actions | Automated build and test workflows |
-| Docker | Planned containerization |
-| TCP Sockets | Planned client-server communication |
-| Web technologies | Planned monitoring dashboard |
+| Java 17+ (Java 26 supported) | Core application and database engine |
+| Maven | Dependency management and build lifecycle |
+| JUnit 5 | Unit and end-to-end integration testing |
+| Git and GitHub | Version control and feature-branch workflows |
+| TCP Sockets | Client-server network communication |
+
+---
 
 ## Project Structure
 
 ```text
 Elysium/
-├── .github/workflows/
-├── benchmarks/
-├── dashboard/
-├── docker/
-├── docs/
 ├── src/
-│   ├── main/
-│   │   ├── java/com/elysium/
-│   │   └── resources/
-│   └── test/
-│       ├── java/com/elysium/
-│       └── resources/
+│   ├── main/java/com/elysium/
+│   │   ├── client/          # ElysiumClient & LunabaseClient implementations
+│   │   ├── command/         # Command, CommandType, CommandParser, CommandExecutor
+│   │   ├── protocol/        # Protocol response formatting (Response)
+│   │   ├── server/          # ElysiumServer TCP socket server
+│   │   └── storage/         # DataStore, MemoryStore, MemoryExperiment
+│   └── test/java/com/elysium/
+│       ├── client/          # Client-Server end-to-end TCP integration tests
+│       ├── command/         # Command, parser, and executor unit tests
+│       ├── protocol/        # Protocol response formatting unit tests
+│       ├── server/          # Server socket lifecycle tests
+│       └── storage/         # Memory store and storage engine unit tests
 ├── pom.xml
 ├── README.md
 └── .gitignore
 ```
 
-## Development Approach
+---
 
-Elysium is developed incrementally. Each task builds on the previous foundation, with compilation and tests used to verify changes. The development process follows feature branches, code reviews, and pull requests.
+## How to Run Locally
 
-## Project Scope
+### Prerequisites
 
-Elysium is a learning-oriented, Redis-inspired implementation, not a full replacement for Redis. The initial scope focuses on core database operations and gradually expands into networking, data structures, concurrency, persistence, monitoring, and deployment.
+- **Java Development Kit (JDK):** Version 17 or higher (tested with JDK 21 and JDK 26).
+- **Maven** (or compile using direct `javac` commands).
 
-## Current Status
+---
 
-The project has a Maven-based Java foundation, a basic test structure, and the initial Java package skeleton. Core database functionality is planned for subsequent development tasks.
+### Step 1: Build the Project
+
+Using Maven:
+```bash
+mvn clean compile
+```
+
+To run all 73 automated tests:
+```bash
+mvn test
+```
+
+*Note for environments where Maven is not in PATH:*
+```powershell
+javac -d target/classes (Get-ChildItem -Recurse src/main/java/*.java | % { $_.FullName })
+```
+
+---
+
+### Step 2: Start the Elysium Server
+
+Run the server on the default port (`6379`):
+
+**Using Maven:**
+```bash
+mvn exec:java -Dexec.mainClass="com.elysium.server.ElysiumServer"
+```
+
+**Using Java directly:**
+```bash
+java -cp target/classes com.elysium.server.ElysiumServer
+```
+
+**Expected Server Output:**
+```text
+ElysiumServer started on port 6379
+Waiting for a client connection...
+```
+
+---
+
+### Step 3: Connect and Interact
+
+You can connect to Elysium using any of the following methods:
+
+#### Option A: Using the Elysium Client (Automated MVP Demo Flow)
+
+In a separate terminal, run:
+
+**Using Maven:**
+```bash
+mvn exec:java -Dexec.mainClass="com.elysium.client.ElysiumClient"
+```
+
+**Using Java directly:**
+```bash
+java -cp target/classes com.elysium.client.ElysiumClient
+```
+
+#### Option B: Using Netcat / Telnet (Interactive Shell)
+
+```bash
+nc 127.0.0.1 6379
+```
+or:
+```bash
+telnet 127.0.0.1 6379
+```
+
+#### Option C: Using PowerShell TCP Connection
+
+```powershell
+$client = New-Object System.Net.Sockets.TcpClient("127.0.0.1", 6379)
+$stream = $client.GetStream()
+$writer = New-Object System.IO.StreamWriter($stream, [System.Text.Encoding]::UTF8)
+$reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)
+$writer.AutoFlush = $true
+
+# Send commands:
+$writer.WriteLine("SET user:101 Yash")
+$reader.ReadLine()  # Returns: OK
+
+$writer.WriteLine("GET user:101")
+$reader.ReadLine()  # Returns: Yash
+
+$writer.WriteLine("QUIT")
+$reader.ReadLine()  # Returns: OK
+$client.Close()
+```
+
+---
+
+## MVP Demonstration Flow
+
+Here is the exact verification sequence executed by `ElysiumClient.runMvpFlow()` demonstrating the completed Milestone 1 capabilities:
+
+```text
+Connecting to ElysiumServer at 127.0.0.1:6379...
+--- Starting Elysium MVP Flow ---
+> SET framework Elysium
+< OK
+> GET framework
+< Elysium
+> EXISTS framework
+< 1
+> DEL framework
+< 1
+> GET framework
+< (nil)
+--- MVP Flow Completed Successfully ---
+```
+
+### Supported Commands in Milestone 1
+
+| Command | Arguments | Description | Example Response |
+|---|---|---|---|
+| `SET` | `<key> <value>` | Stores key and string value | `OK` |
+| `GET` | `<key>` | Retrieves string value for key | `value` or `(nil)` |
+| `EXISTS` | `<key>` | Checks if key exists in storage | `1` (exists) or `0` (does not exist) |
+| `DEL` | `<key>` | Deletes key from storage | `1` (deleted) or `0` (not found) |
+| `QUIT` / `EXIT` | none | Closes connection cleanly | `OK` |
+| `HELLO` | none | Simple handshake ping | `WORLD` |
+
+---
 
 ## License
 
