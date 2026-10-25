@@ -168,4 +168,57 @@ class CommandExecutorTest {
         assertEquals("(nil)", executor.execute("GET k1"));
         assertEquals("v2", executor.execute("GET k2"));
     }
+
+    @Test
+    void shouldExecuteExistsForExistingKeyAndReturnOne() {
+        executor.execute("SET fruit Apple");
+
+        String response = executor.execute("EXISTS fruit");
+
+        assertEquals("1", response);
+    }
+
+    @Test
+    void shouldExecuteExistsForMissingKeyAndReturnZero() {
+        String response = executor.execute("EXISTS non_existing_key");
+
+        assertEquals("0", response);
+    }
+
+    @Test
+    void shouldExecuteExistsCaseInsensitively() {
+        executor.execute("SET user:1 Bob");
+
+        assertEquals("1", executor.execute("exists user:1"));
+        assertEquals("1", executor.execute("Exists user:1"));
+    }
+
+    @Test
+    void shouldExecuteExistsForParsedCommandDirectly() {
+        store.set("lang", "Java");
+        Command existsCmd = new Command(CommandType.EXISTS, "lang");
+
+        String response = executor.execute(existsCmd);
+
+        assertEquals("1", response);
+    }
+
+    @Test
+    void shouldReturnZeroForExistsAfterKeyIsDeleted() {
+        executor.execute("SET key value");
+        assertEquals("1", executor.execute("EXISTS key"));
+
+        executor.execute("DEL key");
+        assertEquals("0", executor.execute("EXISTS key"));
+    }
+
+    @Test
+    void shouldReturnOneForExistsAcrossMultipleKeys() {
+        executor.execute("SET a 1");
+        executor.execute("SET b 2");
+
+        assertEquals("1", executor.execute("EXISTS a"));
+        assertEquals("1", executor.execute("EXISTS b"));
+        assertEquals("0", executor.execute("EXISTS c"));
+    }
 }
