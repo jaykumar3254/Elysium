@@ -9,19 +9,29 @@ import java.io.PrintWriter;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.Objects;
+
+import com.elysium.command.CommandExecutor;
+import com.elysium.storage.MemoryStore;
 
 public class ElysiumServer implements AutoCloseable {
 
     private final int port;
+    private final CommandExecutor executor;
     private ServerSocket serverSocket;
     
     public ElysiumServer(int port) {
+        this(port, new CommandExecutor(new MemoryStore()));
+    }
+
+    public ElysiumServer(int port, CommandExecutor executor) {
         if (port < 1 || port > 65535) {
             throw new IllegalArgumentException(
                     "Port must be between 1 and 65535");
         }
 
         this.port = port;
+        this.executor = Objects.requireNonNull(executor, "CommandExecutor cannot be null");
     }
 
     public void start() throws IOException {
@@ -64,6 +74,8 @@ public class ElysiumServer implements AutoCloseable {
 
                 if ("HELLO".equalsIgnoreCase(line.trim())) {
                     writer.println("WORLD");
+                } else {
+                    writer.println(executor.execute(line));
                 }
             }
         }

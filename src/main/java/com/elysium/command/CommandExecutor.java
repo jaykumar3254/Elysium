@@ -1,5 +1,6 @@
 package com.elysium.command;
 
+import com.elysium.protocol.Response;
 import com.elysium.storage.DataStore;
 
 import java.util.Objects;
@@ -19,8 +20,14 @@ public class CommandExecutor {
     }
 
     public String execute(String rawCommand) {
-        Command command = parser.parse(rawCommand);
-        return execute(command);
+        try {
+            Command command = parser.parse(rawCommand);
+            return execute(command);
+        } catch (IllegalArgumentException e) {
+            return Response.error(e.getMessage());
+        } catch (Exception e) {
+            return Response.error("unexpected error: " + e.getMessage());
+        }
     }
 
     public String execute(Command command) {
@@ -31,19 +38,19 @@ public class CommandExecutor {
         switch (command.getType()) {
             case SET -> {
                 dataStore.set(command.getKey(), command.getValue());
-                return "OK";
+                return Response.ok();
             }
             case GET -> {
                 String value = dataStore.get(command.getKey());
-                return value != null ? value : "(nil)";
+                return value != null ? value : Response.notFound();
             }
             case DEL -> {
                 boolean existed = dataStore.exists(command.getKey());
                 dataStore.delete(command.getKey());
-                return existed ? "1" : "0";
+                return Response.integer(existed ? 1 : 0);
             }
             case EXISTS -> {
-                return dataStore.exists(command.getKey()) ? "1" : "0";
+                return Response.integer(dataStore.exists(command.getKey()) ? 1 : 0);
             }
             default -> throw new UnsupportedOperationException(
                     "Unsupported command type: " + command.getType());

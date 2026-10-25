@@ -221,4 +221,33 @@ class CommandExecutorTest {
         assertEquals("1", executor.execute("EXISTS b"));
         assertEquals("0", executor.execute("EXISTS c"));
     }
+
+    @Test
+    void shouldReturnFormattedErrorForUnknownCommand() {
+        String response = executor.execute("UNKNOWN_CMD foo bar");
+
+        assertTrue(response.startsWith("ERR "));
+        assertTrue(response.contains("Unknown command"));
+    }
+
+    @Test
+    void shouldReturnFormattedErrorForMissingSyntax() {
+        String res1 = executor.execute("SET");
+        assertTrue(res1.startsWith("ERR "));
+
+        String res2 = executor.execute("GET");
+        assertTrue(res2.startsWith("ERR "));
+
+        String res3 = executor.execute("DEL");
+        assertTrue(res3.startsWith("ERR "));
+
+        String res4 = executor.execute("EXISTS");
+        assertTrue(res4.startsWith("ERR "));
+    }
+
+    @Test
+    void shouldReturnFormattedErrorForBlankOrNullCommand() {
+        String res = executor.execute("   ");
+        assertTrue(res.startsWith("ERR "));
+    }
 }
