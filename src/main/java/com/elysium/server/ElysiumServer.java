@@ -1,15 +1,18 @@
 
 package com.elysium.server;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 
 public class ElysiumServer implements AutoCloseable {
 
     private final int port;
     private ServerSocket serverSocket;
-
+    
     public ElysiumServer(int port) {
         if (port < 1 || port > 65535) {
             throw new IllegalArgumentException(
@@ -38,10 +41,20 @@ public class ElysiumServer implements AutoCloseable {
 
         System.out.println("Waiting for a client connection...");
 
-        try (Socket clientSocket = serverSocket.accept()) {
+        try (Socket clientSocket = serverSocket.accept();
+             BufferedReader reader = new BufferedReader(
+                     new InputStreamReader(
+                             clientSocket.getInputStream(),
+                             StandardCharsets.UTF_8))) {
+
             System.out.println(
                     "Client connected from "
                             + clientSocket.getRemoteSocketAddress());
+
+            String line;
+            while ((line = reader.readLine()) != null) {
+                System.out.println("Received: " + line);
+            }
         }
 
         System.out.println("Client connection closed.");
