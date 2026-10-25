@@ -112,4 +112,60 @@ class CommandExecutorTest {
         executor.execute("SET counter 2");
         assertEquals("2", executor.execute("GET counter"));
     }
+
+    @Test
+    void shouldExecuteDelForExistingKeyAndReturnOne() {
+        executor.execute("SET fruit Apple");
+        assertEquals("Apple", executor.execute("GET fruit"));
+
+        String response = executor.execute("DEL fruit");
+
+        assertEquals("1", response);
+        assertEquals("(nil)", executor.execute("GET fruit"));
+        assertFalse(store.exists("fruit"));
+    }
+
+    @Test
+    void shouldExecuteDelForMissingKeyAndReturnZero() {
+        String response = executor.execute("DEL non_existing_key");
+
+        assertEquals("0", response);
+    }
+
+    @Test
+    void shouldExecuteDelCaseInsensitively() {
+        executor.execute("SET user:1 Bob");
+
+        assertEquals("1", executor.execute("del user:1"));
+        assertNull(store.get("user:1"));
+    }
+
+    @Test
+    void shouldExecuteDelForParsedCommandDirectly() {
+        store.set("lang", "Java");
+        Command delCmd = new Command(CommandType.DEL, "lang");
+
+        String response = executor.execute(delCmd);
+
+        assertEquals("1", response);
+        assertNull(store.get("lang"));
+    }
+
+    @Test
+    void shouldReturnZeroWhenDeletingSameKeyTwice() {
+        executor.execute("SET key value");
+
+        assertEquals("1", executor.execute("DEL key"));
+        assertEquals("0", executor.execute("DEL key"));
+    }
+
+    @Test
+    void shouldNotAffectOtherKeysWhenOneKeyIsDeleted() {
+        executor.execute("SET k1 v1");
+        executor.execute("SET k2 v2");
+
+        assertEquals("1", executor.execute("DEL k1"));
+        assertEquals("(nil)", executor.execute("GET k1"));
+        assertEquals("v2", executor.execute("GET k2"));
+    }
 }
