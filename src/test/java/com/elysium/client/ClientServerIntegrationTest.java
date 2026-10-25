@@ -68,6 +68,100 @@ class ClientServerIntegrationTest {
         }
     }
 
+    @Test
+    void shouldExecuteSetAndGetEndToEndOverTcp() throws IOException {
+        try (ElysiumClient client = new ElysiumClient("127.0.0.1", testPort)) {
+            client.connect();
+
+            String setResp = client.sendAndReceive("SET user:1 Alice");
+            assertEquals("OK", setResp);
+
+            String getResp = client.sendAndReceive("GET user:1");
+            assertEquals("Alice", getResp);
+        }
+    }
+
+    @Test
+    void shouldExecuteExistsAndDelEndToEndOverTcp() throws IOException {
+        try (ElysiumClient client = new ElysiumClient("127.0.0.1", testPort)) {
+            client.connect();
+
+            assertEquals("0", client.sendAndReceive("EXISTS token"));
+
+            client.sendAndReceive("SET token secret123");
+            assertEquals("1", client.sendAndReceive("EXISTS token"));
+
+            assertEquals("1", client.sendAndReceive("DEL token"));
+            assertEquals("0", client.sendAndReceive("EXISTS token"));
+            assertEquals("(nil)", client.sendAndReceive("GET token"));
+        }
+    }
+
+    @Test
+    void shouldHandleMultiWordValuesOverTcp() throws IOException {
+        try (ElysiumClient client = new ElysiumClient("127.0.0.1", testPort)) {
+            client.connect();
+
+            String setResp = client.sendAndReceive("SET bio Software Engineer at Elysium");
+            assertEquals("OK", setResp);
+
+            String getResp = client.sendAndReceive("GET bio");
+            assertEquals("Software Engineer at Elysium", getResp);
+        }
+    }
+
+    @Test
+    void shouldHandleSyntaxAndUnknownCommandErrorsOverTcp() throws IOException {
+        try (ElysiumClient client = new ElysiumClient("127.0.0.1", testPort)) {
+            client.connect();
+
+            String unknownResp = client.sendAndReceive("UNKNOWN_CMD mykey");
+            assertTrue(unknownResp.startsWith("ERR "));
+
+            String missingArgResp = client.sendAndReceive("SET onlykey");
+            assertTrue(missingArgResp.startsWith("ERR "));
+
+            String missingKeyResp = client.sendAndReceive("GET");
+            assertTrue(missingKeyResp.startsWith("ERR "));
+        }
+    }
+
+    @Test
+    void shouldRunCompleteDatabaseLifecycleOverTcp() throws IOException {
+        try (ElysiumClient client = new ElysiumClient("127.0.0.1", testPort)) {
+            client.connect();
+
+            // 1. SET
+            assertEquals("OK", client.sendAndReceive("SET db Elysium"));
+
+            // 2. GET
+            assertEquals("Elysium", client.sendAndReceive("GET db"));
+
+            // 3. EXISTS
+            assertEquals("1", client.sendAndReceive("EXISTS db"));
+
+            // 4. DEL
+            assertEquals("1", client.sendAndReceive("DEL db"));
+
+            // 5. GET after DEL
+            assertEquals("(nil)", client.sendAndReceive("GET db"));
+            assertEquals("0", client.sendAndReceive("EXISTS db"));
+        }
+    }
+
+    @Test
+    void shouldVerifyActualStorageStateDirectly() throws IOException {
+        try (LunabaseClient client = new LunabaseClient("127.0.0.1", testPort)) {
+            client.connect();
+
+            client.sendAndReceive("SET key1 val1");
+            client.sendAndReceive("SET key2 val2");
+
+            assertEquals("val1", server.getExecutor().getDataStore().get("key1"));
+            assertEquals("val2", server.getExecutor().getDataStore().get("key2"));
+        }
+    }
+
     private int findFreePort() throws IOException {
         try (ServerSocket socket = new ServerSocket(0)) {
             return socket.getLocalPort();

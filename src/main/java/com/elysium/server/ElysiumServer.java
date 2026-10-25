@@ -83,6 +83,10 @@ public class ElysiumServer implements AutoCloseable {
         System.out.println("Client connection closed.");
     }
 
+    public CommandExecutor getExecutor() {
+        return executor;
+    }
+
     @Override
     public void close() throws IOException {
         if (serverSocket != null && !serverSocket.isClosed()) {
