@@ -62,4 +62,54 @@ class CommandExecutorTest {
     void shouldThrowExceptionWhenExecutingNullCommand() {
         assertThrows(IllegalArgumentException.class, () -> executor.execute((Command) null));
     }
+
+    @Test
+    void shouldExecuteGetForExistingKey() {
+        executor.execute("SET fruit Apple");
+
+        String response = executor.execute("GET fruit");
+
+        assertEquals("Apple", response);
+    }
+
+    @Test
+    void shouldExecuteGetForMissingKeyReturningNil() {
+        String response = executor.execute("GET non_existing_key");
+
+        assertEquals("(nil)", response);
+    }
+
+    @Test
+    void shouldExecuteGetCaseInsensitively() {
+        executor.execute("SET user:1 Bob");
+
+        assertEquals("Bob", executor.execute("get user:1"));
+        assertEquals("Bob", executor.execute("Get user:1"));
+    }
+
+    @Test
+    void shouldExecuteGetForParsedCommand() {
+        store.set("lang", "Java");
+        Command getCmd = new Command(CommandType.GET, "lang");
+
+        String response = executor.execute(getCmd);
+
+        assertEquals("Java", response);
+    }
+
+    @Test
+    void shouldRetrieveMultiWordValueWithGet() {
+        executor.execute("SET quote Build Your Own Redis in Java");
+
+        assertEquals("Build Your Own Redis in Java", executor.execute("GET quote"));
+    }
+
+    @Test
+    void shouldReflectUpdatesWhenKeyIsOverwritten() {
+        executor.execute("SET counter 1");
+        assertEquals("1", executor.execute("GET counter"));
+
+        executor.execute("SET counter 2");
+        assertEquals("2", executor.execute("GET counter"));
+    }
 }
