@@ -87,14 +87,42 @@ public class ElysiumClient implements AutoCloseable {
         }
     }
 
+    public void runMvpFlow() throws IOException {
+        System.out.println("--- Starting Elysium MVP Flow ---");
+
+        // 1. SET
+        System.out.println("> SET framework Elysium");
+        String setResponse = sendAndReceive("SET framework Elysium");
+        System.out.println("< " + setResponse);
+
+        // 2. GET
+        System.out.println("> GET framework");
+        String getResponse = sendAndReceive("GET framework");
+        System.out.println("< " + getResponse);
+
+        // 3. EXISTS
+        System.out.println("> EXISTS framework");
+        String existsResponse = sendAndReceive("EXISTS framework");
+        System.out.println("< " + existsResponse);
+
+        // 4. DEL
+        System.out.println("> DEL framework");
+        String delResponse = sendAndReceive("DEL framework");
+        System.out.println("< " + delResponse);
+
+        // 5. GET after DEL
+        System.out.println("> GET framework");
+        String getAfterDelResponse = sendAndReceive("GET framework");
+        System.out.println("< " + getAfterDelResponse);
+
+        System.out.println("--- MVP Flow Completed Successfully ---");
+    }
+
     public static void main(String[] args) {
         try (ElysiumClient client = new ElysiumClient()) {
             System.out.println("Connecting to ElysiumServer at 127.0.0.1:6379...");
             client.connect();
-
-            System.out.println("Sending: HELLO");
-            String response = client.sendAndReceive("HELLO");
-            System.out.println("Received: " + response);
+            client.runMvpFlow();
         } catch (IOException e) {
             System.err.println("Client communication error: " + e.getMessage());
         }

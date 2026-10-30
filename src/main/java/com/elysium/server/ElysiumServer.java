@@ -6,22 +6,41 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
+import java.util.Objects;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import com.elysium.command.CommandExecutor;
+import com.elysium.storage.MemoryStore;
 
 public class ElysiumServer implements AutoCloseable {
 
     private final int port;
+    private final CommandExecutor executor;
+    private final ExecutorService clientPool;
+
     private ServerSocket serverSocket;
-    
+
     public ElysiumServer(int port) {
+        this(port, new CommandExecutor(new MemoryStore()));
+    }
+
+    public ElysiumServer(int port, CommandExecutor executor) {
         if (port < 1 || port > 65535) {
             throw new IllegalArgumentException(
                     "Port must be between 1 and 65535");
         }
 
         this.port = port;
+        this.executor = Objects.requireNonNull(
+                executor, "CommandExecutor cannot be null");
+
+        this.clientPool = Executors.newFixedThreadPool(10);
     }
 
     public void start() throws IOException {
@@ -29,22 +48,56 @@ public class ElysiumServer implements AutoCloseable {
             throw new IllegalStateException("Server is already running");
         }
 
-        serverSocket = new ServerSocket(port);
+        serverSocket = new ServerSocket();
+        serverSocket.setReuseAddress(true);
+        serverSocket.bind(new InetSocketAddress(port));
+
         System.out.println(
                 "ElysiumServer started on port "
                         + serverSocket.getLocalPort());
     }
 
+    // Existing single-client method retained for backward compatibility.
     public void acceptOneConnection() throws IOException {
-        if (serverSocket == null || serverSocket.isClosed()) {
-            throw new IllegalStateException(
-                    "Start the server before accepting connections");
+        ensureServerStarted();
+
+        try (Socket clientSocket = serverSocket.accept()) {
+            handleClient(clientSocket);
         }
+    }
 
-        System.out.println("Waiting for a client connection...");
+    // Accepts clients continuously and delegates them to worker threads.
+    public void startAcceptingConnections() throws IOException {
+        ensureServerStarted();
 
-        try (Socket clientSocket = serverSocket.accept();
-             BufferedReader reader = new BufferedReader(
+        System.out.println("ElysiumServer is accepting multiple clients...");
+
+        try {
+            while (!serverSocket.isClosed()) {
+                Socket clientSocket = serverSocket.accept();
+
+                System.out.println(
+                        "Client connected: "
+                                + clientSocket.getRemoteSocketAddress());
+
+                clientPool.submit(() -> {
+                    try (clientSocket) {
+                        handleClient(clientSocket);
+                    } catch (IOException e) {
+                        System.err.println(
+                                "Client handling error: " + e.getMessage());
+                    }
+                });
+            }
+        } catch (SocketException e) {
+            if (!serverSocket.isClosed()) {
+                throw e;
+            }
+        }
+    }
+
+    private void handleClient(Socket clientSocket) throws IOException {
+        try (BufferedReader reader = new BufferedReader(
                      new InputStreamReader(
                              clientSocket.getInputStream(),
                              StandardCharsets.UTF_8));
@@ -54,29 +107,61 @@ public class ElysiumServer implements AutoCloseable {
                              StandardCharsets.UTF_8),
                      true)) {
 
-            System.out.println(
-                    "Client connected from "
-                            + clientSocket.getRemoteSocketAddress());
-
             String line;
+
             while ((line = reader.readLine()) != null) {
+                String trimmed = line.trim();
+
+                if (trimmed.isEmpty()) {
+                    continue;
+                }
+
                 System.out.println("Received: " + line);
 
-                if ("HELLO".equalsIgnoreCase(line.trim())) {
+                if ("QUIT".equalsIgnoreCase(trimmed)
+                        || "EXIT".equalsIgnoreCase(trimmed)) {
+                    writer.println("OK");
+                    break;
+                }
+
+                if ("HELLO".equalsIgnoreCase(trimmed)) {
                     writer.println("WORLD");
+                } else {
+                    writer.println(executor.execute(line));
+                }
+
+                if (writer.checkError()) {
+                    break;
                 }
             }
+        } catch (SocketException e) {
+            System.out.println(
+                    "Client disconnected: " + e.getMessage());
         }
 
         System.out.println("Client connection closed.");
+    }
+
+    private void ensureServerStarted() {
+        if (serverSocket == null || serverSocket.isClosed()) {
+            throw new IllegalStateException(
+                    "Start the server before accepting connections");
+        }
+    }
+
+    public CommandExecutor getExecutor() {
+        return executor;
     }
 
     @Override
     public void close() throws IOException {
         if (serverSocket != null && !serverSocket.isClosed()) {
             serverSocket.close();
-            System.out.println("ElysiumServer stopped.");
         }
+
+        clientPool.shutdownNow();
+
+        System.out.println("ElysiumServer stopped.");
     }
 
     public static void main(String[] args) {
@@ -84,7 +169,7 @@ public class ElysiumServer implements AutoCloseable {
 
         try (ElysiumServer server = new ElysiumServer(port)) {
             server.start();
-            server.acceptOneConnection();
+            server.startAcceptingConnections();
         } catch (IOException e) {
             System.err.println(
                     "Server error: " + e.getMessage());

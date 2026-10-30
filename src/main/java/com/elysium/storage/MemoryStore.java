@@ -1,11 +1,13 @@
+
 package com.elysium.storage;
 
-import java.util.HashMap;
-import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 public class MemoryStore implements DataStore {
 
-    private final Map<String, String> storage = new HashMap<>();
+    private final ConcurrentMap<String, String> storage =
+            new ConcurrentHashMap<>();
 
     @Override
     public void set(String key, String value) {
