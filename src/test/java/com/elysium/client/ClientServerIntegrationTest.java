@@ -2,6 +2,13 @@ package com.elysium.client;
 
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -196,6 +203,95 @@ class ClientServerIntegrationTest {
         serverThread.join(2000);
         assertFalse(serverThread.isAlive());
     }
+    
+@Test
+void shouldHandleTenSimultaneousClients() throws Exception {
+
+    final int numberOfClients = 10;
+    int multiClientPort = findFreePort();
+
+    ElysiumServer multiClientServer =
+            new ElysiumServer(multiClientPort);
+
+    ExecutorService clientPool =
+            Executors.newFixedThreadPool(numberOfClients);
+
+    CountDownLatch connectedClients =
+            new CountDownLatch(numberOfClients);
+
+    CountDownLatch startCommunication =
+            new CountDownLatch(1);
+
+    Thread multiClientServerThread = null;
+
+    try {
+        multiClientServer.start();
+
+        multiClientServerThread = new Thread(() -> {
+            try {
+                multiClientServer.startAcceptingConnections();
+            } catch (IOException e) {
+                if (!Thread.currentThread().isInterrupted()) {
+                    throw new RuntimeException(e);
+                }
+            }
+        });
+
+        multiClientServerThread.start();
+
+        List<Future<String>> clientResults = new ArrayList<>();
+
+        for (int i = 0; i < numberOfClients; i++) {
+
+            final int clientId = i;
+
+            Future<String> result = clientPool.submit(() -> {
+
+                try (ElysiumClient client =
+                             new ElysiumClient("127.0.0.1", multiClientPort)) {
+
+                    client.connect();
+
+                    connectedClients.countDown();
+
+                    if (!startCommunication.await(5, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException(
+                                "Timed out waiting to start communication");
+                    }
+
+                    return client.sendAndReceive("HELLO");
+                }
+            });
+
+            clientResults.add(result);
+        }
+
+        assertTrue(
+                connectedClients.await(5, TimeUnit.SECONDS),
+                "All 10 clients should connect within 5 seconds");
+
+        startCommunication.countDown();
+
+        for (int i = 0; i < numberOfClients; i++) {
+            assertEquals(
+                    "WORLD",
+                    clientResults.get(i).get(5, TimeUnit.SECONDS),
+                    "Client " + i + " should receive WORLD");
+        }
+
+    } finally {
+        startCommunication.countDown();
+
+        clientPool.shutdownNow();
+
+        multiClientServer.close();
+
+        if (multiClientServerThread != null) {
+            multiClientServerThread.join(2000);
+        }
+    }
+}
+
 
     private int findFreePort() throws IOException {
         try (ServerSocket socket = new ServerSocket(0)) {
