@@ -292,6 +292,92 @@ void shouldHandleTenSimultaneousClients() throws Exception {
     }
 }
 
+    @Test
+    void shouldHandleConcurrentSetGetAndDelOperations() throws Exception {
+        final int numberOfClients = 10;
+        int port = findFreePort();
+
+        ElysiumServer concurrentServer = new ElysiumServer(port);
+        ExecutorService pool = Executors.newFixedThreadPool(numberOfClients);
+        Thread serverThread = null;
+
+        try {
+            concurrentServer.start();
+
+            serverThread = new Thread(() -> {
+                try {
+                    concurrentServer.startAcceptingConnections();
+                } catch (IOException e) {
+                    if (!Thread.currentThread().isInterrupted()) {
+                        throw new RuntimeException(e);
+                    }
+                }
+            });
+            serverThread.start();
+
+            List<Future<String>> results = new ArrayList<>();
+
+            // Phase 1: Concurrent SET operations
+            for (int i = 0; i < numberOfClients; i++) {
+                final int id = i;
+                results.add(pool.submit(() -> {
+                    try (ElysiumClient client =
+                                 new ElysiumClient("127.0.0.1", port)) {
+                        client.connect();
+                        return client.sendAndReceive("SET key" + id + " value" + id);
+                    }
+                }));
+            }
+
+            for (Future<String> result : results) {
+                assertEquals("OK", result.get(5, TimeUnit.SECONDS));
+            }
+
+            // Phase 2: Concurrent GET operations
+            results.clear();
+            for (int i = 0; i < numberOfClients; i++) {
+                final int id = i;
+                results.add(pool.submit(() -> {
+                    try (ElysiumClient client =
+                                 new ElysiumClient("127.0.0.1", port)) {
+                        client.connect();
+                        return client.sendAndReceive("GET key" + id);
+                    }
+                }));
+            }
+
+            for (int i = 0; i < numberOfClients; i++) {
+                assertEquals("value" + i,
+                        results.get(i).get(5, TimeUnit.SECONDS));
+            }
+
+            // Phase 3: Concurrent DEL operations
+            results.clear();
+            for (int i = 0; i < numberOfClients; i++) {
+                final int id = i;
+                results.add(pool.submit(() -> {
+                    try (ElysiumClient client =
+                                 new ElysiumClient("127.0.0.1", port)) {
+                        client.connect();
+                        return client.sendAndReceive("DEL key" + id);
+                    }
+                }));
+            }
+
+            for (Future<String> result : results) {
+                assertEquals("1", result.get(5, TimeUnit.SECONDS));
+            }
+
+        } finally {
+            pool.shutdownNow();
+            concurrentServer.close();
+
+            if (serverThread != null) {
+                serverThread.join(2000);
+            }
+        }
+    }
+
 
     private int findFreePort() throws IOException {
         try (ServerSocket socket = new ServerSocket(0)) {
