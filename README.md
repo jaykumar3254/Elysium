@@ -25,6 +25,11 @@ The project has achieved its **Milestone 1 Working MVP (Tasks 1–30)**. Clients
   - Robust TCP socket server (`ElysiumServer`) default-listening on port `6379`.
   - Address reuse (`SO_REUSEADDR`) for rapid restarting without port collisions.
   - Graceful disconnection handling (`SocketException` handling, blank-line tolerance, clean `QUIT`/`EXIT` disconnection).
+- **Concurrency Model:**
+  - Uses a fixed thread pool of 10 worker threads to handle multiple client connections concurrently.
+  - Each connected client is handled independently, allowing multiple clients to send commands without waiting for other clients to disconnect.
+  - Shared in-memory data is stored using `ConcurrentHashMap`, supporting thread-safe individual storage operations.
+  - Individual storage operations are thread-safe, but compound operations involving multiple steps may still require additional synchronization.
 - **Client SDK:**
   - Full-featured TCP client (`ElysiumClient` and `LunabaseClient` alias).
   - Built-in end-to-end MVP demonstration flow (`runMvpFlow()`).
@@ -41,7 +46,7 @@ The project has achieved its **Milestone 1 Working MVP (Tasks 1–30)**. Clients
 | Phase 2 | Storage Engine | `DataStore`, `MemoryStore`, memory experiments | Completed |
 | Phase 3 | Basic Networking | TCP Sockets, `ElysiumServer`, `ElysiumClient` | Completed |
 | Phase 4 | **Milestone 1: Working MVP** | Parser, Executor, `SET`, `GET`, `DEL`, `EXISTS`, Response protocol | **Completed** |
-| Phase 5 | Multiple Clients & Concurrency | Multi-threaded client handling, thread pools | Upcoming |
+| Phase 5 | Multiple Clients & Concurrency | Multi-threaded client handling, thread pools | In Progress |
 | Phase 6 | Numeric Operations | `INCR`, `DECR`, atomic operations | Planned |
 | Phase 7 | Complex Data Structures | Lists, Sets, Hashes | Planned |
 | Phase 8 | Key Expiration & TTL | Time-to-live, active and passive eviction | Planned |
