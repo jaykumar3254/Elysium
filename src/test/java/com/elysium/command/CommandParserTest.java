@@ -121,4 +121,38 @@ class CommandParserTest {
         assertEquals(CommandType.GET, command.getType());
         assertEquals("testKey", command.getKey());
     }
+
+@Test
+void shouldParseIncrCommand() {
+    Command command = parser.parse("INCR counter");
+
+    assertEquals(CommandType.INCR, command.getType());
+    assertEquals("counter", command.getKey());
+    assertNull(command.getValue());
+}
+
+@Test
+void shouldParseIncrCommandCaseInsensitively() {
+    Command command = parser.parse("incr counter");
+
+    assertEquals(CommandType.INCR, command.getType());
+    assertEquals("counter", command.getKey());
+}
+
+@Test
+void shouldThrowExceptionWhenIncrMissingKey() {
+    assertThrows(
+            IllegalArgumentException.class,
+            () -> parser.parse("INCR")
+    );
+}
+
+@Test
+void shouldThrowExceptionWhenIncrHasExtraArguments() {
+    assertThrows(
+            IllegalArgumentException.class,
+            () -> parser.parse("INCR counter extra")
+    );
+}
+
 }

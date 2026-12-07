@@ -1,10 +1,12 @@
+
 package com.elysium.command;
 
 public enum CommandType {
     SET(2),
     GET(1),
     DEL(1),
-    EXISTS(1);
+    EXISTS(1),
+    INCR(1);
 
     private final int expectedArgumentCount;
 

@@ -9,4 +9,6 @@ public interface DataStore {
     void delete(String key);
 
     boolean exists(String key);
+
+    long increment(String key);
 }
