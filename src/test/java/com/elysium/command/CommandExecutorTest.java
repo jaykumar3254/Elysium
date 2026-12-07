@@ -250,4 +250,58 @@ class CommandExecutorTest {
         String res = executor.execute("   ");
         assertTrue(res.startsWith("ERR "));
     }
+
+@Test
+void shouldExecuteIncrForExistingKey() {
+    executor.execute("SET counter 10");
+
+    assertEquals("11", executor.execute("INCR counter"));
+    assertEquals("11", store.get("counter"));
+}
+
+@Test
+void shouldExecuteIncrForMissingKey() {
+    assertEquals("1", executor.execute("INCR counter"));
+    assertEquals("1", store.get("counter"));
+}
+
+@Test
+void shouldExecuteRepeatedIncrements() {
+    assertEquals("1", executor.execute("INCR counter"));
+    assertEquals("2", executor.execute("INCR counter"));
+    assertEquals("3", executor.execute("INCR counter"));
+}
+
+@Test
+void shouldExecuteIncrCaseInsensitively() {
+    assertEquals("1", executor.execute("incr counter"));
+    assertEquals("2", executor.execute("Incr counter"));
+}
+
+@Test
+void shouldReturnErrorForNonNumericIncrValue() {
+    executor.execute("SET counter hello");
+
+    String response = executor.execute("INCR counter");
+
+    assertTrue(response.startsWith("ERR "));
+    assertEquals("hello", store.get("counter"));
+}
+
+@Test
+void shouldReturnErrorWhenIncrOverflows() {
+    executor.execute("SET counter " + Long.MAX_VALUE);
+
+    String response = executor.execute("INCR counter");
+
+    assertTrue(response.startsWith("ERR "));
+    assertEquals(String.valueOf(Long.MAX_VALUE), store.get("counter"));
+}
+
+@Test
+void shouldReturnErrorForInvalidIncrArguments() {
+    assertTrue(executor.execute("INCR").startsWith("ERR "));
+    assertTrue(executor.execute("INCR counter extra").startsWith("ERR "));
+}
+
 }

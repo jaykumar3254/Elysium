@@ -167,3 +167,11 @@ The architecture will evolve through the following stages:
 The project currently has a Maven-based Java structure and the initial package skeleton. The components described above represent the intended architecture; features will be marked as implemented only after their code and tests are completed.
 
 This document will be updated as the architecture evolves.
+
+## 11. Race Condition Analysis
+
+The `DEL` command in `CommandExecutor` checks whether a key exists and then deletes it using two separate operations. When multiple clients access the same key concurrently, another operation may modify or delete the key between these steps.
+
+- **Potential issue:** The response returned by `DEL` may not accurately reflect the key's state when the deletion occurs.
+- **Reason:** Although `ConcurrentHashMap` makes individual storage operations thread-safe, it does not make the combined `exists()` and `delete()` sequence atomic.
+- **Possible improvement:** Introduce an atomic delete operation in the `DataStore` interface that removes the key and reports whether it existed as a single operation.

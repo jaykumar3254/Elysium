@@ -52,6 +52,10 @@ public class CommandExecutor {
             case EXISTS -> {
                 return Response.integer(dataStore.exists(command.getKey()) ? 1 : 0);
             }
+            case INCR -> {
+                long newValue = dataStore.increment(command.getKey());
+                return Response.integer(newValue);
+            }
             default -> throw new UnsupportedOperationException(
                     "Unsupported command type: " + command.getType());
         }

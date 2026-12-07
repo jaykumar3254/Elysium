@@ -77,4 +77,56 @@ void setShouldStoreMultipleKeysIndependently() {
     assertEquals("Elysium", store.get("name"));
     assertEquals("1.0", store.get("version"));
 }
+
+@Test
+void incrementShouldInitializeMissingKeyToOne() {
+    long result = store.increment("counter");
+
+    assertEquals(1L, result);
+    assertEquals("1", store.get("counter"));
+}
+
+@Test
+void incrementShouldIncreaseExistingValue() {
+    store.set("counter", "10");
+
+    long result = store.increment("counter");
+
+    assertEquals(11L, result);
+    assertEquals("11", store.get("counter"));
+}
+
+@Test
+void incrementShouldSupportSequentialIncrements() {
+    assertEquals(1L, store.increment("counter"));
+    assertEquals(2L, store.increment("counter"));
+    assertEquals(3L, store.increment("counter"));
+
+    assertEquals("3", store.get("counter"));
+}
+
+@Test
+void incrementShouldRejectNonNumericValue() {
+    store.set("counter", "hello");
+
+    assertThrows(
+            NumberFormatException.class,
+            () -> store.increment("counter")
+    );
+
+    assertEquals("hello", store.get("counter"));
+}
+
+@Test
+void incrementShouldThrowExceptionOnLongOverflow() {
+    store.set("counter", String.valueOf(Long.MAX_VALUE));
+
+    assertThrows(
+            ArithmeticException.class,
+            () -> store.increment("counter")
+    );
+
+    assertEquals(String.valueOf(Long.MAX_VALUE), store.get("counter"));
+}
+
 }
