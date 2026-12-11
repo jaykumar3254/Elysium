@@ -3,7 +3,11 @@ package com.elysium.storage;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MemoryStoreTest {
@@ -188,6 +192,39 @@ void decrementShouldThrowExceptionOnLongUnderflow() {
     );
 
     assertEquals(String.valueOf(Long.MIN_VALUE), store.get("counter"));
+}
+
+@Test
+void shouldHandleOneHundredConcurrentIncrements() throws Exception {
+    int numberOfIncrements = 100;
+
+    ExecutorService executor = Executors.newFixedThreadPool(10);
+    List<Future<Long>> futures = new ArrayList<>();
+
+    try {
+        for (int i = 0; i < numberOfIncrements; i++) {
+            futures.add(executor.submit(() -> store.increment("counter")));
+        }
+
+        List<Long> results = new ArrayList<>();
+
+for (Future<Long> future : futures) {
+    results.add(future.get());
+}
+
+assertEquals(100, results.size());
+assertEquals(100, results.stream().distinct().count());
+
+assertEquals(
+        100L,
+        results.stream().mapToLong(Long::longValue).max().orElse(0L)
+);
+
+assertEquals("100", store.get("counter"));
+
+    } finally {
+        executor.shutdownNow();
+    }
 }
 
 }
