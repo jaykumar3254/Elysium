@@ -6,7 +6,8 @@ public enum CommandType {
     GET(1),
     DEL(1),
     EXISTS(1),
-    INCR(1);
+    INCR(1),
+    DECR(1);
 
     private final int expectedArgumentCount;
 

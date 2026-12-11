@@ -304,4 +304,59 @@ void shouldReturnErrorForInvalidIncrArguments() {
     assertTrue(executor.execute("INCR counter extra").startsWith("ERR "));
 }
 
+@Test
+void shouldExecuteDecrForExistingKey() {
+    executor.execute("SET counter 10");
+
+    assertEquals("9", executor.execute("DECR counter"));
+    assertEquals("9", store.get("counter"));
+}
+
+@Test
+void shouldExecuteDecrForMissingKey() {
+    assertEquals("-1", executor.execute("DECR counter"));
+    assertEquals("-1", store.get("counter"));
+}
+
+@Test
+void shouldExecuteRepeatedDecrements() {
+    assertEquals("-1", executor.execute("DECR counter"));
+    assertEquals("-2", executor.execute("DECR counter"));
+    assertEquals("-3", executor.execute("DECR counter"));
+}
+
+@Test
+void shouldExecuteDecrCaseInsensitively() {
+    executor.execute("SET counter 10");
+
+    assertEquals("9", executor.execute("decr counter"));
+    assertEquals("8", executor.execute("Decr counter"));
+}
+
+@Test
+void shouldReturnErrorForNonNumericDecrValue() {
+    executor.execute("SET counter hello");
+
+    String response = executor.execute("DECR counter");
+
+    assertTrue(response.startsWith("ERR "));
+    assertEquals("hello", store.get("counter"));
+}
+
+@Test
+void shouldReturnErrorWhenDecrUnderflows() {
+    executor.execute("SET counter " + Long.MIN_VALUE);
+
+    String response = executor.execute("DECR counter");
+
+    assertTrue(response.startsWith("ERR "));
+    assertEquals(String.valueOf(Long.MIN_VALUE), store.get("counter"));
+}
+
+@Test
+void shouldReturnErrorForInvalidDecrArguments() {
+    assertTrue(executor.execute("DECR").startsWith("ERR "));
+    assertTrue(executor.execute("DECR counter extra").startsWith("ERR "));
+}
+
 }

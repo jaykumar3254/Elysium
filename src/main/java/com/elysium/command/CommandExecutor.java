@@ -56,6 +56,10 @@ public class CommandExecutor {
                 long newValue = dataStore.increment(command.getKey());
                 return Response.integer(newValue);
             }
+            case DECR -> {
+                long newValue = dataStore.decrement(command.getKey());
+                return Response.integer(newValue);
+            }
             default -> throw new UnsupportedOperationException(
                     "Unsupported command type: " + command.getType());
         }
