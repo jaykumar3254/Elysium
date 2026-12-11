@@ -20,6 +20,9 @@ class CommandTest {
 
         assertEquals(CommandType.EXISTS, CommandType.lookup("EXISTS"));
         assertEquals(CommandType.EXISTS, CommandType.lookup("exists"));
+
+        assertEquals(CommandType.DECR, CommandType.lookup("DECR"));
+        assertEquals(CommandType.DECR, CommandType.lookup("decr"));
     }
 
     @Test
@@ -36,6 +39,8 @@ class CommandTest {
         assertEquals(1, CommandType.GET.getExpectedArgumentCount());
         assertEquals(1, CommandType.DEL.getExpectedArgumentCount());
         assertEquals(1, CommandType.EXISTS.getExpectedArgumentCount());
+        assertEquals(1, CommandType.INCR.getExpectedArgumentCount());
+        assertEquals(1, CommandType.DECR.getExpectedArgumentCount());
     }
 
     @Test
@@ -65,5 +70,14 @@ class CommandTest {
         assertEquals(cmd1, cmd2);
         assertEquals(cmd1.hashCode(), cmd2.hashCode());
         assertNotEquals(cmd1, cmd3);
+    }
+
+    @Test
+    void shouldCreateDecrCommandWithKeyOnly() {
+        Command command = new Command(CommandType.DECR, "counter");
+
+        assertEquals(CommandType.DECR, command.getType());
+        assertEquals("counter", command.getKey());
+        assertNull(command.getValue());
     }
 }

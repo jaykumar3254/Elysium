@@ -129,4 +129,65 @@ void incrementShouldThrowExceptionOnLongOverflow() {
     assertEquals(String.valueOf(Long.MAX_VALUE), store.get("counter"));
 }
 
+@Test
+void decrementShouldInitializeMissingKeyToNegativeOne() {
+    long result = store.decrement("counter");
+
+    assertEquals(-1L, result);
+    assertEquals("-1", store.get("counter"));
+}
+
+@Test
+void decrementShouldDecreaseExistingValue() {
+    store.set("counter", "10");
+
+    long result = store.decrement("counter");
+
+    assertEquals(9L, result);
+    assertEquals("9", store.get("counter"));
+}
+
+@Test
+void decrementShouldSupportSequentialDecrements() {
+    assertEquals(-1L, store.decrement("counter"));
+    assertEquals(-2L, store.decrement("counter"));
+    assertEquals(-3L, store.decrement("counter"));
+
+    assertEquals("-3", store.get("counter"));
+}
+
+@Test
+void decrementShouldSupportNegativeValues() {
+    store.set("counter", "-5");
+
+    long result = store.decrement("counter");
+
+    assertEquals(-6L, result);
+    assertEquals("-6", store.get("counter"));
+}
+
+@Test
+void decrementShouldRejectNonNumericValue() {
+    store.set("counter", "hello");
+
+    assertThrows(
+            NumberFormatException.class,
+            () -> store.decrement("counter")
+    );
+
+    assertEquals("hello", store.get("counter"));
+}
+
+@Test
+void decrementShouldThrowExceptionOnLongUnderflow() {
+    store.set("counter", String.valueOf(Long.MIN_VALUE));
+
+    assertThrows(
+            ArithmeticException.class,
+            () -> store.decrement("counter")
+    );
+
+    assertEquals(String.valueOf(Long.MIN_VALUE), store.get("counter"));
+}
+
 }

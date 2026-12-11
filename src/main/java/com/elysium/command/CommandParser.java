@@ -39,6 +39,10 @@ public class CommandParser {
                 validateSingleKeyCommand(type, trimmed.split("\\s+"));
                 return new Command(CommandType.INCR, parts[1]);
             }
+            case DECR -> {
+                validateSingleKeyCommand(type, trimmed.split("\\s+"));
+                return new Command(CommandType.DECR, parts[1]);
+            }
             default -> throw new IllegalArgumentException("Unsupported command: " + commandName);
         }
     }

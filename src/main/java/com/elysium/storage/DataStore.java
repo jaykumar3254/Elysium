@@ -11,4 +11,6 @@ public interface DataStore {
     boolean exists(String key);
 
     long increment(String key);
+
+    long decrement(String key);
 }

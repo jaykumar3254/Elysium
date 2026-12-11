@@ -42,4 +42,19 @@ public class MemoryStore implements DataStore {
                 })
         );
     }
+
+    @Override
+    public long decrement(String key) {
+        Objects.requireNonNull(key, "Key cannot be null");
+
+        return Long.parseLong(
+                storage.compute(key, (k, currentValue) -> {
+                    long current = currentValue == null
+                            ? 0L
+                            : Long.parseLong(currentValue);
+
+                    return String.valueOf(Math.subtractExact(current, 1L));
+                })
+        );
+    }
 }
