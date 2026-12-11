@@ -155,4 +155,37 @@ void shouldThrowExceptionWhenIncrHasExtraArguments() {
     );
 }
 
+@Test
+void shouldParseDecrCommand() {
+    Command command = parser.parse("DECR counter");
+
+    assertEquals(CommandType.DECR, command.getType());
+    assertEquals("counter", command.getKey());
+    assertNull(command.getValue());
+}
+
+@Test
+void shouldParseDecrCommandCaseInsensitively() {
+    Command command = parser.parse("decr counter");
+
+    assertEquals(CommandType.DECR, command.getType());
+    assertEquals("counter", command.getKey());
+}
+
+@Test
+void shouldThrowExceptionWhenDecrMissingKey() {
+    assertThrows(
+            IllegalArgumentException.class,
+            () -> parser.parse("DECR")
+    );
+}
+
+@Test
+void shouldThrowExceptionWhenDecrHasExtraArguments() {
+    assertThrows(
+            IllegalArgumentException.class,
+            () -> parser.parse("DECR counter extra")
+    );
+}
+
 }
