@@ -226,5 +226,37 @@ assertEquals("100", store.get("counter"));
         executor.shutdownNow();
     }
 }
+@Test
+void shouldHandleOneHundredConcurrentDecrements() throws Exception {
+    int numberOfDecrements = 100;
+
+    ExecutorService executor = Executors.newFixedThreadPool(10);
+    List<Future<Long>> futures = new ArrayList<>();
+
+    try {
+        for (int i = 0; i < numberOfDecrements; i++) {
+            futures.add(executor.submit(() -> store.decrement("counter")));
+        }
+
+        List<Long> results = new ArrayList<>();
+
+        for (Future<Long> future : futures) {
+            results.add(future.get());
+        }
+
+        assertEquals(100, results.size());
+        assertEquals(100, results.stream().distinct().count());
+
+        assertEquals(
+                -100L,
+                results.stream().mapToLong(Long::longValue).min().orElse(0L)
+        );
+
+        assertEquals("-100", store.get("counter"));
+
+    } finally {
+        executor.shutdownNow();
+    }
+}
 
 }
