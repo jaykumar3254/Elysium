@@ -1,6 +1,6 @@
 
 package com.elysium.storage;
-
+import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
@@ -253,6 +253,80 @@ void shouldHandleOneHundredConcurrentDecrements() throws Exception {
         );
 
         assertEquals("-100", store.get("counter"));
+
+    } finally {
+        executor.shutdownNow();
+    }
+}
+
+@Test
+void shouldHandleConcurrentIncrementsAndDecrements() throws Exception {
+    int operations = 100;
+
+    ExecutorService executor = Executors.newFixedThreadPool(10);
+    CountDownLatch startSignal = new CountDownLatch(1);
+
+    List<Future<?>> futures = new ArrayList<>();
+
+    try {
+        store.set("counter", "0");
+
+        for (int i = 0; i < operations; i++) {
+            futures.add(executor.submit(() -> {
+                startSignal.await();
+                store.increment("counter");
+                return null;
+            }));
+
+            futures.add(executor.submit(() -> {
+                startSignal.await();
+                store.decrement("counter");
+                return null;
+            }));
+        }
+
+        // Release all submitted tasks together.
+        startSignal.countDown();
+
+        for (Future<?> future : futures) {
+            future.get();
+        }
+
+        assertEquals("0", store.get("counter"));
+
+    } finally {
+        executor.shutdownNow();
+    }
+}
+
+@Test
+void shouldHandleConcurrentOperationsOnDifferentKeys() throws Exception {
+    int numberOfKeys = 10;
+    int operationsPerKey = 100;
+
+    ExecutorService executor = Executors.newFixedThreadPool(10);
+    List<Future<?>> futures = new ArrayList<>();
+
+    try {
+        for (int key = 0; key < numberOfKeys; key++) {
+            String keyName = "counter:" + key;
+
+            for (int i = 0; i < operationsPerKey; i++) {
+                futures.add(executor.submit(() -> store.increment(keyName)));
+            }
+        }
+
+        for (Future<?> future : futures) {
+            future.get();
+        }
+
+        for (int key = 0; key < numberOfKeys; key++) {
+            assertEquals(
+                    "100",
+                    store.get("counter:" + key),
+                    "Incorrect value for counter:" + key
+            );
+        }
 
     } finally {
         executor.shutdownNow();
