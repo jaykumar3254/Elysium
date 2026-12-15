@@ -2,6 +2,7 @@ package com.elysium.client;
 
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -18,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.elysium.metrics.MemoryMetrics;
 import com.elysium.server.ElysiumServer;
 
 class ClientServerIntegrationTest {
@@ -382,6 +384,81 @@ void shouldHandleTenSimultaneousClients() throws Exception {
     private int findFreePort() throws IOException {
         try (ServerSocket socket = new ServerSocket(0)) {
             return socket.getLocalPort();
+        }
+    }
+
+    private void waitForActiveConnections(
+        MemoryMetrics metrics, long expected) throws InterruptedException {
+
+    long deadline = System.nanoTime()
+            + TimeUnit.SECONDS.toNanos(3);
+
+    while (System.nanoTime() < deadline) {
+        if (metrics.getActiveConnections() == expected) {
+            return;
+        }
+
+        Thread.sleep(10);
+    }
+
+    assertEquals(expected, metrics.getActiveConnections());
+}
+    @Test
+    void shouldTrackSingleActiveConnection() throws Exception {
+        MemoryMetrics metrics = server.getExecutor().getMetrics();
+
+        try (Socket client = new Socket("127.0.0.1", testPort)) {
+            waitForActiveConnections(metrics, 1);
+        }
+
+        waitForActiveConnections(metrics, 0);
+    }
+    @Test
+    void shouldTrackMultipleActiveConnections() throws Exception {
+        int port = findFreePort();
+        ElysiumServer multiServer = new ElysiumServer(port);
+
+        Thread acceptingThread = null;
+        List<Socket> clients = new ArrayList<>();
+
+        try {
+            multiServer.start();
+
+            acceptingThread = new Thread(() -> {
+                try {
+                    multiServer.startAcceptingConnections();
+                } catch (IOException e) {
+                    if (!Thread.currentThread().isInterrupted()) {
+                        throw new RuntimeException(e);
+                    }
+                }
+            });
+
+            acceptingThread.start();
+
+            MemoryMetrics metrics = multiServer.getExecutor().getMetrics();
+
+            for (int i = 0; i < 5; i++) {
+                clients.add(new Socket("127.0.0.1", port));
+            }
+
+            waitForActiveConnections(metrics, 5);
+
+            assertEquals(5, metrics.getActiveConnections());
+
+        } finally {
+            for (Socket client : clients) {
+                client.close();
+            }
+
+            waitForActiveConnections(
+                    multiServer.getExecutor().getMetrics(), 0);
+
+            multiServer.close();
+
+            if (acceptingThread != null) {
+                acceptingThread.join(2000);
+            }
         }
     }
 }

@@ -524,4 +524,34 @@ public class MemoryStore implements DataStore {
                 entry.isExpired() ? null : entry
         );
     }
+    public long getTotalKeyCount() {
+        long count = 0;
+
+        for (String key : storage.keySet()) {
+            if (getLiveEntry(key) != null) {
+                count++;
+            }
+        }
+
+        return count;
+    }
+    public long getEstimatedMemoryUsageBytes() {
+        long total = 0;
+
+        for (Map.Entry<String, Entry> item : storage.entrySet()) {
+            Entry entry = getLiveEntry(item.getKey());
+
+            if (entry != null) {
+                long keyBytes = item.getKey()
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+
+                long valueBytes = entry.getValue().estimatedMemoryBytes();
+
+                total = Math.addExact(total, keyBytes);
+                total = Math.addExact(total, valueBytes);
+            }
+        }
+
+        return total;
+    }
 }
