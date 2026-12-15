@@ -118,6 +118,14 @@ public class CommandParser {
                             "EXPIRE seconds must be a valid integer");
                 }
             }
+            case INFO -> {
+                if (parts.length != 1) {
+                    throw new IllegalArgumentException(
+                            "INFO does not accept arguments");
+                }
+
+                return new Command(type, null);
+            }
 
             default -> throw new IllegalArgumentException(
                     "Unsupported command: " + type);

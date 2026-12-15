@@ -71,7 +71,7 @@ public class ElysiumServer implements AutoCloseable {
         ensureServerStarted();
 
         try (Socket clientSocket = serverSocket.accept()) {
-            handleClient(clientSocket);
+            handleTrackedClient(clientSocket);
         }
     }
 
@@ -89,14 +89,16 @@ public class ElysiumServer implements AutoCloseable {
                         "Client connected: "
                                 + clientSocket.getRemoteSocketAddress());
 
-                clientPool.submit(() -> {
-                    try (clientSocket) {
-                        handleClient(clientSocket);
-                    } catch (IOException e) {
-                        System.err.println(
-                                "Client handling error: " + e.getMessage());
-                    }
-                });
+                
+                    clientPool.submit(() -> {
+                        try (clientSocket) {
+                            handleTrackedClient(clientSocket);
+                        } catch (IOException e) {
+                            System.err.println(
+                                    "Client handling error: " + e.getMessage());
+                        }
+                    });
+
             }
         } catch (SocketException e) {
             if (!serverSocket.isClosed()) {
@@ -192,6 +194,15 @@ public class ElysiumServer implements AutoCloseable {
         } catch (IOException e) {
             System.err.println(
                     "Server error: " + e.getMessage());
+        }
+    }
+    private void handleTrackedClient(Socket clientSocket) throws IOException {
+        executor.getMetrics().incrementActiveConnections();
+
+        try {
+            handleClient(clientSocket);
+        } finally {
+            executor.getMetrics().decrementActiveConnections();
         }
     }
 }

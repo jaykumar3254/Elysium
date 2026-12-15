@@ -570,4 +570,64 @@ void cleanupShouldNotRemoveReplacedEntry() {
     assertEquals("new", store.get("session"));
 }
 
+@Test
+void totalKeyCountShouldReturnZeroForEmptyStore() {
+    assertEquals(0L, store.getTotalKeyCount());
+}
+
+@Test
+void totalKeyCountShouldCountStoredKeys() {
+    store.set("name", "Elysium");
+    store.set("version", "1.0");
+
+    assertEquals(2L, store.getTotalKeyCount());
+}
+
+@Test
+void totalKeyCountShouldExcludeExpiredKeys() {
+    store.set("active", "value");
+    store.set("expired", "value");
+    store.expire("expired", 0);
+
+    assertEquals(1L, store.getTotalKeyCount());
+}
+
+@Test
+void estimatedMemoryUsageShouldReturnZeroForEmptyStore() {
+    assertEquals(0L, store.getEstimatedMemoryUsageBytes());
+}
+
+@Test
+void estimatedMemoryUsageShouldIncludeKeyAndStringValueBytes() {
+    store.set("key", "value");
+
+    long expected = "key".getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+            + "value".getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+
+    assertEquals(expected, store.getEstimatedMemoryUsageBytes());
+}
+
+@Test
+void estimatedMemoryUsageShouldUpdateWhenValueIsOverwritten() {
+    store.set("key", "old");
+    store.set("key", "new-value");
+
+    long expected = "key".getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+            + "new-value".getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+
+    assertEquals(expected, store.getEstimatedMemoryUsageBytes());
+}
+
+@Test
+void estimatedMemoryUsageShouldExcludeExpiredKeys() {
+    store.set("active", "value");
+    store.set("expired", "large-value");
+    store.expire("expired", 0);
+
+    long expected = "active".getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+            + "value".getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+
+    assertEquals(expected, store.getEstimatedMemoryUsageBytes());
+}
+
 }

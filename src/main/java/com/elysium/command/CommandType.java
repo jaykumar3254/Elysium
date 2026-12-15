@@ -26,7 +26,9 @@ public enum CommandType {
     HSET(3),
     HGET(2),
     HDEL(2),
-    HGETALL(1);
+    HGETALL(1),
+
+    INFO(0);
 
     private final int expectedArgumentCount;
 

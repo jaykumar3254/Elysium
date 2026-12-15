@@ -33,4 +33,18 @@ public final class SetValue implements Value {
     public synchronized int size() {
         return values.size();
     }
+    @Override
+    public synchronized long estimatedMemoryBytes() {
+        long total = 0;
+
+        for (String value : values) {
+            total = Math.addExact(
+                    total,
+                    value.getBytes(
+                            java.nio.charset.StandardCharsets.UTF_8).length
+            );
+        }
+
+        return total;
+    }
 }

@@ -1,5 +1,6 @@
 package com.elysium.command;
 
+import com.elysium.metrics.MemoryMetrics;
 import com.elysium.storage.MemoryStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -439,4 +440,231 @@ void ttlCommandShouldReturnMinusTwoForExpiredKey() {
     assertEquals("-2", executor.execute("TTL name"));
     assertEquals("0", executor.execute("EXISTS name"));
 }
+
+@Test
+void shouldTrackSetCommandCount() {
+    executor.execute("SET name Elysium");
+    executor.execute("SET version 1.0");
+    executor.execute("SET status running");
+
+    assertEquals(3L, executor.getMetrics().getSetCount());
+}
+
+@Test
+void shouldTrackGetCommandCount() {
+    executor.execute("SET name Elysium");
+
+    executor.execute("GET name");
+    executor.execute("GET missing");
+    executor.execute("GET name");
+
+    assertEquals(3L, executor.getMetrics().getGetCount());
+}
+
+@Test
+void shouldTrackDelCommandCount() {
+    executor.execute("SET name Elysium");
+
+    executor.execute("DEL name");
+    executor.execute("DEL missing");
+    executor.execute("DEL name");
+
+    assertEquals(3L, executor.getMetrics().getDelCount());
+}
+
+@Test
+void shouldNotCountInvalidCommands() {
+    executor.execute("SET");
+    executor.execute("GET");
+    executor.execute("DEL");
+
+    assertEquals(0L, executor.getMetrics().getSetCount());
+    assertEquals(0L, executor.getMetrics().getGetCount());
+    assertEquals(0L, executor.getMetrics().getDelCount());
+}
+
+@Test
+void shouldSupportSharedMemoryMetricsInstance() {
+    MemoryMetrics metrics = new MemoryMetrics();
+
+    CommandExecutor sharedExecutor =
+            new CommandExecutor(store, new CommandParser(), metrics);
+
+    sharedExecutor.execute("SET name Elysium");
+    sharedExecutor.execute("GET name");
+    sharedExecutor.execute("DEL name");
+
+    assertEquals(1L, metrics.getSetCount());
+    assertEquals(1L, metrics.getGetCount());
+    assertEquals(1L, metrics.getDelCount());
+}
+
+@Test
+void shouldTrackIncrCommandCount() {
+    executor.execute("INCR counter");
+    executor.execute("INCR counter");
+    executor.execute("INCR missing");
+
+    assertEquals(3L, executor.getMetrics().getIncrCount());
+}
+
+@Test
+void shouldTrackDecrCommandCount() {
+    executor.execute("DECR counter");
+    executor.execute("DECR counter");
+
+    assertEquals(2L, executor.getMetrics().getDecrCount());
+}
+
+@Test
+void shouldTrackExpireCommandCount() {
+    executor.execute("SET key value");
+
+    executor.execute("EXPIRE key 60");
+    executor.execute("EXPIRE missing 60");
+
+    assertEquals(2L, executor.getMetrics().getExpireCount());
+}
+
+@Test
+void shouldNotCountInvalidExpireArguments() {
+    executor.execute("SET key value");
+    executor.execute("EXPIRE key abc");
+    executor.execute("EXPIRE key");
+
+    assertEquals(0L, executor.getMetrics().getExpireCount());
+}
+
+@Test
+void shouldTrackAllThreeCountersIndependently() {
+    executor.execute("INCR counter");
+    executor.execute("DECR counter");
+    executor.execute("SET key value");
+    executor.execute("EXPIRE key 60");
+
+    assertEquals(1L, executor.getMetrics().getIncrCount());
+    assertEquals(1L, executor.getMetrics().getDecrCount());
+    assertEquals(1L, executor.getMetrics().getExpireCount());
+}
+
+@Test
+void shouldReturnServerInformation() {
+    MemoryStore store = new MemoryStore();
+    CommandExecutor executor = new CommandExecutor(store);
+
+    String response = executor.execute("INFO");
+
+    assertTrue(response.contains("# Server"));
+    assertTrue(response.contains("elysium_version:0.1.0"));
+    assertTrue(response.contains("# Memory"));
+    assertTrue(response.contains("# Stats"));
+    assertTrue(response.contains("# Clients"));
+}
+@Test
+void shouldReportCorrectTotalKeyCount() {
+    MemoryStore store = new MemoryStore();
+    CommandExecutor executor = new CommandExecutor(store);
+
+    store.set("key1", "value1");
+    store.set("key2", "value2");
+    store.set("key3", "value3");
+
+    String response = executor.execute("INFO");
+
+    assertTrue(response.contains("total_keys:3"));
+}
+@Test
+void shouldReportEstimatedMemoryUsage() {
+    MemoryStore store = new MemoryStore();
+    CommandExecutor executor = new CommandExecutor(store);
+
+    store.set("a", "hello");
+    store.set("b", "world");
+
+    String response = executor.execute("INFO");
+
+    // a + hello = 6 bytes
+    // b + world = 6 bytes
+    assertTrue(response.contains("used_memory:12"));
+}
+@Test
+void shouldReportCommandCounters() {
+    MemoryStore store = new MemoryStore();
+    CommandExecutor executor = new CommandExecutor(store);
+
+    executor.execute("SET name Jay");
+    executor.execute("SET city Pune");
+    executor.execute("GET name");
+    executor.execute("DEL city");
+    executor.execute("INCR counter");
+    executor.execute("DECR counter");
+    executor.execute("EXPIRE name 60");
+
+    String response = executor.execute("INFO");
+
+    assertTrue(response.contains("total_commands_set:2"));
+    assertTrue(response.contains("total_commands_get:1"));
+    assertTrue(response.contains("total_commands_del:1"));
+    assertTrue(response.contains("total_commands_incr:1"));
+    assertTrue(response.contains("total_commands_decr:1"));
+    assertTrue(response.contains("total_commands_expire:1"));
+}
+@Test
+void shouldReportActiveConnections() {
+    MemoryMetrics metrics = new MemoryMetrics();
+    MemoryStore store = new MemoryStore();
+
+    CommandExecutor executor = new CommandExecutor(
+            store,
+            new CommandParser(),
+            metrics
+    );
+
+    metrics.incrementActiveConnections();
+    metrics.incrementActiveConnections();
+
+    String response = executor.execute("INFO");
+
+    assertTrue(response.contains("connected_clients:2"));
+}
+@Test
+void shouldRejectInfoWithArguments() {
+    CommandExecutor executor =
+            new CommandExecutor(new MemoryStore());
+
+    String response = executor.execute("INFO something");
+
+    assertTrue(response.startsWith("ERR "));
+}
+
+@Test
+void shouldReportZeroKeysAndMemoryForEmptyStore() {
+    String response = executor.execute("INFO");
+
+    assertTrue(response.contains("total_keys:0"));
+    assertTrue(response.contains("used_memory:0"));
+}
+
+@Test
+void shouldExcludeExpiredKeysFromMemoryMetrics() {
+    store.set("permanent", "value");
+    store.set("temporary", "value");
+    store.expire("temporary", 0);
+
+    String response = executor.execute("INFO");
+
+    assertTrue(response.contains("total_keys:1"));
+    assertTrue(response.contains("used_memory:14"));
+}
+
+@Test
+void shouldNeverAllowActiveConnectionsBelowZero() {
+    MemoryMetrics metrics = new MemoryMetrics();
+
+    metrics.decrementActiveConnections();
+    metrics.decrementActiveConnections();
+
+    assertEquals(0L, metrics.getActiveConnections());
+}
+
 }
