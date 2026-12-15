@@ -1,3 +1,4 @@
+
 package com.elysium.command;
 
 import com.elysium.protocol.Response;
@@ -21,12 +22,11 @@ public class CommandExecutor {
 
     public String execute(String rawCommand) {
         try {
-            Command command = parser.parse(rawCommand);
-            return execute(command);
+            return execute(parser.parse(rawCommand));
         } catch (IllegalArgumentException e) {
             return Response.error(e.getMessage());
         } catch (Exception e) {
-            return Response.error("unexpected error: " + e.getMessage());
+            return Response.error(e.getMessage());
         }
     }
 
@@ -53,12 +53,92 @@ public class CommandExecutor {
                 return Response.integer(dataStore.exists(command.getKey()) ? 1 : 0);
             }
             case INCR -> {
-                long newValue = dataStore.increment(command.getKey());
-                return Response.integer(newValue);
+                return Response.integer(dataStore.increment(command.getKey()));
             }
             case DECR -> {
-                long newValue = dataStore.decrement(command.getKey());
-                return Response.integer(newValue);
+                return Response.integer(dataStore.decrement(command.getKey()));
+            }
+            case LPUSH -> {
+                return Response.integer(
+                        dataStore.lpush(command.getKey(), command.getArguments()));
+            }
+            case RPUSH -> {
+                return Response.integer(
+                        dataStore.rpush(command.getKey(), command.getArguments()));
+            }
+            case LPOP -> {
+                String value = dataStore.lpop(command.getKey());
+                return value != null ? value : Response.notFound();
+            }
+            case RPOP -> {
+                String value = dataStore.rpop(command.getKey());
+                return value != null ? value : Response.notFound();
+            }
+            case LRANGE -> {
+                int start = Integer.parseInt(command.getArguments().get(0));
+                int stop = Integer.parseInt(command.getArguments().get(1));
+
+                return String.join(" ", dataStore.lrange(
+                        command.getKey(), start, stop));
+            }
+            case LLEN -> {
+                return Response.integer(dataStore.llen(command.getKey()));
+            }
+            case SADD -> {
+                return Response.integer(
+                        dataStore.sadd(command.getKey(), command.getArguments()));
+            }
+
+            case SREM -> {
+                return Response.integer(
+                        dataStore.srem(command.getKey(), command.getArguments()));
+            }
+
+            case SISMEMBER -> {
+                return Response.integer(
+                        dataStore.sismember(
+                                command.getKey(),
+                                command.getValue()) ? 1 : 0);
+            }
+
+            case SMEMBERS -> {
+                return String.join(" ", dataStore.smembers(command.getKey()));
+            }
+                        case HSET -> {
+                return Response.integer(
+                        dataStore.hset(
+                                command.getKey(),
+                                command.getArguments().get(0),
+                                command.getArguments().get(1)
+                        )
+                );
+            }
+
+            case HGET -> {
+                String value = dataStore.hget(
+                        command.getKey(),
+                        command.getValue()
+                );
+
+                return value != null ? value : Response.notFound();
+            }
+
+            case HDEL -> {
+                return Response.integer(
+                        dataStore.hdel(
+                                command.getKey(),
+                                command.getValue()
+                        )
+                );
+            }
+
+            case HGETALL -> {
+                return dataStore.hgetall(command.getKey())
+                        .entrySet()
+                        .stream()
+                        .map(entry -> entry.getKey() + " " + entry.getValue())
+                        .reduce((first, second) -> first + " " + second)
+                        .orElse("");
             }
             default -> throw new UnsupportedOperationException(
                     "Unsupported command type: " + command.getType());

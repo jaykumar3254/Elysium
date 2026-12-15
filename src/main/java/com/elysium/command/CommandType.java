@@ -7,7 +7,24 @@ public enum CommandType {
     DEL(1),
     EXISTS(1),
     INCR(1),
-    DECR(1);
+    DECR(1),
+
+    LPUSH(2),
+    RPUSH(2),
+    LPOP(1),
+    RPOP(1),
+    LRANGE(3),
+    LLEN(1),
+
+    SADD(2),
+    SREM(2),
+    SISMEMBER(2),
+    SMEMBERS(1),
+
+    HSET(3),
+    HGET(2),
+    HDEL(2),
+    HGETALL(1);
 
     private final int expectedArgumentCount;
 
