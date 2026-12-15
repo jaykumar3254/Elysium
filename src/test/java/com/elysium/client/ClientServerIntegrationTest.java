@@ -1,8 +1,10 @@
 package com.elysium.client;
 
 import java.io.IOException;
+import java.net.HttpURLConnection;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -15,6 +17,7 @@ import org.junit.jupiter.api.AfterEach;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,7 +34,7 @@ class ClientServerIntegrationTest {
     @BeforeEach
     void setUp() throws IOException {
         testPort = findFreePort();
-        server = new ElysiumServer(testPort);
+        server = new ElysiumServer(testPort,0);
         server.start();
 
         serverThread = new Thread(() -> {
@@ -213,7 +216,7 @@ void shouldHandleTenSimultaneousClients() throws Exception {
     int multiClientPort = findFreePort();
 
     ElysiumServer multiClientServer =
-            new ElysiumServer(multiClientPort);
+            new ElysiumServer(multiClientPort,0);
 
     ExecutorService clientPool =
             Executors.newFixedThreadPool(numberOfClients);
@@ -299,7 +302,7 @@ void shouldHandleTenSimultaneousClients() throws Exception {
         final int numberOfClients = 10;
         int port = findFreePort();
 
-        ElysiumServer concurrentServer = new ElysiumServer(port);
+        ElysiumServer concurrentServer = new ElysiumServer(port,0);
         ExecutorService pool = Executors.newFixedThreadPool(numberOfClients);
         Thread serverThread = null;
 
@@ -416,7 +419,7 @@ void shouldHandleTenSimultaneousClients() throws Exception {
     @Test
     void shouldTrackMultipleActiveConnections() throws Exception {
         int port = findFreePort();
-        ElysiumServer multiServer = new ElysiumServer(port);
+        ElysiumServer multiServer = new ElysiumServer(port,0);
 
         Thread acceptingThread = null;
         List<Socket> clients = new ArrayList<>();
@@ -461,4 +464,49 @@ void shouldHandleTenSimultaneousClients() throws Exception {
             }
         }
     }
+    @Test
+void shouldStartMonitoringApiAlongsideTcpServer() throws Exception {
+    int monitoringPort = server.getMonitoringPort();
+
+    URI uri = URI.create(
+            "http://localhost:" + monitoringPort + "/monitor/info");
+
+    HttpURLConnection connection =
+            (HttpURLConnection) uri.toURL().openConnection();
+
+    connection.setRequestMethod("GET");
+
+    try {
+        assertEquals(200, connection.getResponseCode());
+
+        String response = new String(
+                connection.getInputStream().readAllBytes());
+
+        assertTrue(response.contains("\"keys\": 0"));
+        assertTrue(response.contains("\"active_connections\": 0"));
+    } finally {
+        connection.disconnect();
+    }
+}
+
+@Test
+void shouldStopMonitoringApiWhenElysiumServerCloses() throws Exception {
+    int monitoringPort = server.getMonitoringPort();
+
+    server.close();
+
+    URI uri = URI.create(
+            "http://localhost:" + monitoringPort + "/monitor/info");
+
+    assertThrows(
+            IOException.class,
+            () -> {
+                HttpURLConnection connection =
+                        (HttpURLConnection) uri.toURL().openConnection();
+
+                connection.setConnectTimeout(1000);
+                connection.setReadTimeout(1000);
+                connection.getResponseCode();
+            });
+}
 }
