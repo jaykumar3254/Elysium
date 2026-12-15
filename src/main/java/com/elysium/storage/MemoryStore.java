@@ -7,12 +7,18 @@ import com.elysium.model.SetValue;
 import com.elysium.model.StringValue;
 import com.elysium.model.Value;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicReference;
+
+import com.elysium.monitor.KeyInfo;
+import java.util.ArrayList;
+import java.util.Comparator;
 
 public class MemoryStore implements DataStore {
 
@@ -554,4 +560,56 @@ public class MemoryStore implements DataStore {
 
         return total;
     }
+
+public List<KeyInfo> getKeySnapshot() {
+    List<KeyInfo> snapshot = new ArrayList<>();
+
+    for (String key : storage.keySet()) {
+        Entry entry = getLiveEntry(key);
+
+        if (entry == null) {
+            continue;
+        }
+
+        Value value = entry.getValue();
+
+        String type;
+        Object displayValue;
+
+        if (value instanceof StringValue stringValue) {
+            type = "STRING";
+            displayValue = stringValue.getValue();
+
+        } else if (value instanceof ListValue listValue) {
+            type = "LIST";
+            displayValue = listValue.range(0, -1);
+
+        } else if (value instanceof SetValue setValue) {
+            type = "SET";
+            displayValue = setValue.members();
+
+        } else if (value instanceof HashValue hashValue) {
+            type = "HASH";
+            displayValue = hashValue.entries();
+
+        } else {
+            type = "UNKNOWN";
+            displayValue = null;
+        }
+
+        long ttl = ttl(key);
+
+        snapshot.add(new KeyInfo(
+                key,
+                type,
+                displayValue,
+                ttl
+        ));
+    }
+
+    snapshot.sort(Comparator.comparing(KeyInfo::key));
+
+    return List.copyOf(snapshot);
+}
+
 }
