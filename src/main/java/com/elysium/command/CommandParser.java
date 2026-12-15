@@ -52,7 +52,7 @@ public class CommandParser {
                 return new Command(type, parts[1], parts[2], parts[3]);
             }
 
-            case GET, DEL, EXISTS, INCR, DECR, LPOP, RPOP, LLEN -> {
+            case GET, DEL, EXISTS, TTL, INCR, DECR, LPOP, RPOP, LLEN -> {
                 validateSingleKeyCommand(type, parts);
                 return new Command(type, parts[1]);
             }
@@ -103,6 +103,20 @@ public class CommandParser {
             case HGETALL -> {
                 validateSingleKeyCommand(type, parts);
                 return new Command(type, parts[1]);
+            }
+            case EXPIRE -> {
+                if (parts.length != 3) {
+                    throw new IllegalArgumentException(
+                            "EXPIRE requires key and seconds");
+                }
+
+                try {
+                    long seconds = Long.parseLong(parts[2]);
+                    return new Command(type, parts[1], String.valueOf(seconds));
+                } catch (NumberFormatException e) {
+                    throw new IllegalArgumentException(
+                            "EXPIRE seconds must be a valid integer");
+                }
             }
 
             default -> throw new IllegalArgumentException(

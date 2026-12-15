@@ -45,4 +45,8 @@ public interface DataStore {
     long hdel(String key, String field);
 
     Map<String, String> hgetall(String key);
+
+    long expire(String key, long seconds);
+
+    long ttl(String key);
 }
