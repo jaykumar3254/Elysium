@@ -1,4 +1,7 @@
+
 package com.elysium.command;
+
+import java.util.Arrays;
 
 public class CommandParser {
 
@@ -8,42 +11,102 @@ public class CommandParser {
         }
 
         String trimmed = rawLine.trim();
-        String[] parts = trimmed.split("\\s+", 3);
-        String commandName = parts[0];
 
-        CommandType type = CommandType.lookup(commandName);
+        if (trimmed.startsWith("SET ") || trimmed.matches("(?i)^SET\\s+.*")) {
+            String[] setParts = trimmed.split("\\s+", 3);
+
+            if (setParts.length < 3) {
+                throw new IllegalArgumentException("SET requires key and value");
+            }
+
+            return new Command(CommandType.SET, setParts[1], setParts[2]);
+        }
+
+        String[] parts = trimmed.split("\\s+");
+        CommandType type = CommandType.lookup(parts[0]);
+
         if (type == null) {
-            throw new IllegalArgumentException("Unknown command: " + commandName);
+            throw new IllegalArgumentException("Unknown command: " + parts[0]);
         }
 
         switch (type) {
-            case SET -> {
+            case LPUSH, RPUSH -> {
                 if (parts.length < 3) {
-                    throw new IllegalArgumentException("SET requires key and value");
+                    throw new IllegalArgumentException(
+                            type.name() + " requires a key and at least one value");
                 }
-                return new Command(CommandType.SET, parts[1], parts[2]);
+
+                return new Command(
+                        type,
+                        parts[1],
+                        Arrays.copyOfRange(parts, 2, parts.length)
+                );
             }
-            case GET -> {
-                validateSingleKeyCommand(type, trimmed.split("\\s+"));
-                return new Command(CommandType.GET, parts[1]);
+
+            case LRANGE -> {
+                if (parts.length != 4) {
+                    throw new IllegalArgumentException(
+                            "LRANGE requires key, start and stop");
+                }
+
+                return new Command(type, parts[1], parts[2], parts[3]);
             }
-            case DEL -> {
-                validateSingleKeyCommand(type, trimmed.split("\\s+"));
-                return new Command(CommandType.DEL, parts[1]);
+
+            case GET, DEL, EXISTS, INCR, DECR, LPOP, RPOP, LLEN -> {
+                validateSingleKeyCommand(type, parts);
+                return new Command(type, parts[1]);
             }
-            case EXISTS -> {
-                validateSingleKeyCommand(type, trimmed.split("\\s+"));
-                return new Command(CommandType.EXISTS, parts[1]);
+            case SADD, SREM -> {
+                if (parts.length < 3) {
+                    throw new IllegalArgumentException(
+                            type.name() + " requires a key and at least one member");
+                }
+
+                return new Command(
+                        type,
+                        parts[1],
+                        Arrays.copyOfRange(parts, 2, parts.length)
+                );
             }
-            case INCR -> {
-                validateSingleKeyCommand(type, trimmed.split("\\s+"));
-                return new Command(CommandType.INCR, parts[1]);
+
+            case SISMEMBER -> {
+                if (parts.length != 3) {
+                    throw new IllegalArgumentException(
+                            "SISMEMBER requires key and member");
+                }
+
+                return new Command(type, parts[1], parts[2]);
             }
-            case DECR -> {
-                validateSingleKeyCommand(type, trimmed.split("\\s+"));
-                return new Command(CommandType.DECR, parts[1]);
+
+            case SMEMBERS -> {
+                validateSingleKeyCommand(type, parts);
+                return new Command(type, parts[1]);
             }
-            default -> throw new IllegalArgumentException("Unsupported command: " + commandName);
+                        case HSET -> {
+                if (parts.length != 4) {
+                    throw new IllegalArgumentException(
+                            "HSET requires key, field and value");
+                }
+
+                return new Command(type, parts[1], parts[2], parts[3]);
+            }
+
+            case HGET, HDEL -> {
+                if (parts.length != 3) {
+                    throw new IllegalArgumentException(
+                            type.name() + " requires key and field");
+                }
+
+                return new Command(type, parts[1], parts[2]);
+            }
+
+            case HGETALL -> {
+                validateSingleKeyCommand(type, parts);
+                return new Command(type, parts[1]);
+            }
+
+            default -> throw new IllegalArgumentException(
+                    "Unsupported command: " + type);
         }
     }
 
@@ -51,12 +114,16 @@ public class CommandParser {
         return new CommandParser().parse(rawLine);
     }
 
-    private void validateSingleKeyCommand(CommandType type, String[] tokens) {
+    private void validateSingleKeyCommand(
+            CommandType type, String[] tokens) {
+
         if (tokens.length < 2) {
             throw new IllegalArgumentException(type.name() + " requires a key");
         }
+
         if (tokens.length > 2) {
-            throw new IllegalArgumentException(type.name() + " expects exactly 1 argument");
+            throw new IllegalArgumentException(
+                    type.name() + " expects exactly 1 argument");
         }
     }
 }
