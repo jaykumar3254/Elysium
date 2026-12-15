@@ -188,4 +188,79 @@ void shouldThrowExceptionWhenDecrHasExtraArguments() {
     );
 }
 
+@Test
+void shouldParseExpireCommand() {
+    Command command = parser.parse("EXPIRE mykey 60");
+
+    assertEquals(CommandType.EXPIRE, command.getType());
+    assertEquals("mykey", command.getKey());
+    assertEquals("60", command.getValue());
+}
+
+@Test
+void shouldParseExpireCommandCaseInsensitively() {
+    Command command = parser.parse("expire mykey 120");
+
+    assertEquals(CommandType.EXPIRE, command.getType());
+    assertEquals("mykey", command.getKey());
+    assertEquals("120", command.getValue());
+}
+
+@Test
+void shouldParseExpireWithNegativeSeconds() {
+    Command command = parser.parse("EXPIRE mykey -10");
+
+    assertEquals("-10", command.getValue());
+}
+
+@Test
+void shouldThrowExceptionWhenExpireArgumentsAreMissing() {
+    assertThrows(IllegalArgumentException.class,
+            () -> parser.parse("EXPIRE"));
+
+    assertThrows(IllegalArgumentException.class,
+            () -> parser.parse("EXPIRE mykey"));
+}
+
+@Test
+void shouldThrowExceptionWhenExpireHasExtraArguments() {
+    assertThrows(IllegalArgumentException.class,
+            () -> parser.parse("EXPIRE mykey 60 extra"));
+}
+
+@Test
+void shouldThrowExceptionWhenExpireSecondsAreInvalid() {
+    assertThrows(IllegalArgumentException.class,
+            () -> parser.parse("EXPIRE mykey abc"));
+}
+@Test
+void shouldParseTtlCommand() {
+    Command command = parser.parse("TTL name");
+
+    assertEquals(CommandType.TTL, command.getType());
+    assertEquals("name", command.getKey());
+}
+
+@Test
+void shouldParseTtlCommandCaseInsensitively() {
+    Command command = parser.parse("ttl name");
+
+    assertEquals(CommandType.TTL, command.getType());
+}
+
+@Test
+void shouldRejectTtlWithoutKey() {
+    assertThrows(
+            IllegalArgumentException.class,
+            () -> parser.parse("TTL")
+    );
+}
+
+@Test
+void shouldRejectTtlWithExtraArguments() {
+    assertThrows(
+            IllegalArgumentException.class,
+            () -> parser.parse("TTL name extra")
+    );
+}
 }

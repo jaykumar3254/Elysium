@@ -140,6 +140,15 @@ public class CommandExecutor {
                         .reduce((first, second) -> first + " " + second)
                         .orElse("");
             }
+            case EXPIRE -> {
+                long seconds = Long.parseLong(command.getValue());
+
+                return Response.integer(
+                        dataStore.expire(command.getKey(), seconds));
+            }
+            case TTL -> {
+                return Response.integer(dataStore.ttl(command.getKey()));
+            }
             default -> throw new UnsupportedOperationException(
                     "Unsupported command type: " + command.getType());
         }

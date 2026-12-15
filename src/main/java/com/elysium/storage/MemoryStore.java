@@ -3,41 +3,40 @@ package com.elysium.storage;
 
 import com.elysium.model.HashValue;
 import com.elysium.model.ListValue;
+import com.elysium.model.SetValue;
 import com.elysium.model.StringValue;
 import com.elysium.model.Value;
 
-import com.elysium.model.SetValue;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicReference;
-import com.elysium.model.HashValue;
-import java.util.Map;
 
 public class MemoryStore implements DataStore {
 
-    private final ConcurrentMap<String, Value> storage =
-            new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, Entry> storage = new ConcurrentHashMap<>();
 
     @Override
     public void set(String key, String value) {
         storage.put(
                 Objects.requireNonNull(key, "Key cannot be null"),
-                new StringValue(value)
+                new Entry(new StringValue(value))
         );
     }
 
     @Override
     public String get(String key) {
-        Value value = storage.get(key);
+        Entry entry = getLiveEntry(key);
 
-        if (value == null) {
+        if (entry == null) {
             return null;
         }
 
-        if (!(value instanceof StringValue stringValue)) {
-            throw new IllegalStateException("WRONGTYPE Operation against a key holding the wrong kind of value");
+        if (!(entry.getValue() instanceof StringValue stringValue)) {
+            throw new IllegalStateException(
+                    "WRONGTYPE Operation against a key holding the wrong kind of value");
         }
 
         return stringValue.getValue();
@@ -49,28 +48,68 @@ public class MemoryStore implements DataStore {
     }
 
     @Override
-    public boolean exists(String key) {
-        return storage.containsKey(key);
-    }
+        public boolean exists(String key) {
+            return getLiveEntry(key) != null;
+        }
 
     @Override
     public long increment(String key) {
         Objects.requireNonNull(key, "Key cannot be null");
 
-        return Long.parseLong(storage.compute(key, (k, currentValue) -> {
+        AtomicReference<Long> result = new AtomicReference<>();
+
+        storage.compute(key, (k, currentEntry) -> {
+            if (currentEntry != null && currentEntry.isExpired()) {
+                currentEntry = null;
+            }
+            Value currentValue = currentEntry == null
+                    ? null : currentEntry.getValue();
+
             long current = getNumericValue(currentValue);
-            return new StringValue(String.valueOf(Math.addExact(current, 1L)));
-        }) instanceof StringValue value ? value.getValue() : "0");
+            long updated = Math.addExact(current, 1L);
+
+            result.set(updated);
+
+            long expiration = currentEntry == null
+                    ? 0L : currentEntry.getExpiresAtMillis();
+
+            return new Entry(
+                    new StringValue(String.valueOf(updated)),
+                    expiration
+            );
+        });
+
+        return result.get();
     }
 
     @Override
     public long decrement(String key) {
         Objects.requireNonNull(key, "Key cannot be null");
 
-        return Long.parseLong(storage.compute(key, (k, currentValue) -> {
+        AtomicReference<Long> result = new AtomicReference<>();
+
+        storage.compute(key, (k, currentEntry) -> {
+            if (currentEntry != null && currentEntry.isExpired()) {
+                currentEntry = null;
+            }
+            Value currentValue = currentEntry == null
+                    ? null : currentEntry.getValue();
+
             long current = getNumericValue(currentValue);
-            return new StringValue(String.valueOf(Math.subtractExact(current, 1L)));
-        }) instanceof StringValue value ? value.getValue() : "0");
+            long updated = Math.subtractExact(current, 1L);
+
+            result.set(updated);
+
+            long expiration = currentEntry == null
+                    ? 0L : currentEntry.getExpiresAtMillis();
+
+            return new Entry(
+                    new StringValue(String.valueOf(updated)),
+                    expiration
+            );
+        });
+
+        return result.get();
     }
 
     private long getNumericValue(Value value) {
@@ -79,40 +118,11 @@ public class MemoryStore implements DataStore {
         }
 
         if (!(value instanceof StringValue stringValue)) {
-            throw new IllegalStateException("WRONGTYPE Operation against a key holding the wrong kind of value");
+            throw new IllegalStateException(
+                    "WRONGTYPE Operation against a key holding the wrong kind of value");
         }
 
         return Long.parseLong(stringValue.getValue());
-    }
-
-    private ListValue getOrCreateList(String key) {
-        Value value = storage.compute(key, (k, current) -> {
-            if (current == null) {
-                return new ListValue();
-            }
-
-            if (!(current instanceof ListValue)) {
-                throw new IllegalStateException("WRONGTYPE Operation against a key holding the wrong kind of value");
-            }
-
-            return current;
-        });
-
-        return (ListValue) value;
-    }
-
-    private ListValue getExistingList(String key) {
-        Value value = storage.get(key);
-
-        if (value == null) {
-            return null;
-        }
-
-        if (!(value instanceof ListValue listValue)) {
-            throw new IllegalStateException("WRONGTYPE Operation against a key holding the wrong kind of value");
-        }
-
-        return listValue;
     }
 
     @Override
@@ -120,12 +130,17 @@ public class MemoryStore implements DataStore {
         Objects.requireNonNull(key, "Key cannot be null");
         Objects.requireNonNull(values, "Values cannot be null");
 
-        return storage.compute(key, (k, current) -> {
+        AtomicReference<Long> result = new AtomicReference<>(0L);
+
+        storage.compute(key, (k, currentEntry) -> {
+            if (currentEntry != null && currentEntry.isExpired()) {
+                currentEntry = null;
+            }
             ListValue list;
 
-            if (current == null) {
+            if (currentEntry == null) {
                 list = new ListValue();
-            } else if (current instanceof ListValue existing) {
+            } else if (currentEntry.getValue() instanceof ListValue existing) {
                 list = existing;
             } else {
                 throw new IllegalStateException(
@@ -136,8 +151,13 @@ public class MemoryStore implements DataStore {
                 list.addFirst(value);
             }
 
-            return list;
-        }) instanceof ListValue list ? list.size() : 0;
+            result.set((long) list.size());
+
+            return currentEntry == null
+                    ? new Entry(list) : currentEntry;
+        });
+
+        return result.get();
     }
 
     @Override
@@ -145,12 +165,17 @@ public class MemoryStore implements DataStore {
         Objects.requireNonNull(key, "Key cannot be null");
         Objects.requireNonNull(values, "Values cannot be null");
 
-        return storage.compute(key, (k, current) -> {
+        AtomicReference<Long> result = new AtomicReference<>(0L);
+
+        storage.compute(key, (k, currentEntry) -> {
+            if (currentEntry != null && currentEntry.isExpired()) {
+                currentEntry = null;
+            }
             ListValue list;
 
-            if (current == null) {
+            if (currentEntry == null) {
                 list = new ListValue();
-            } else if (current instanceof ListValue existing) {
+            } else if (currentEntry.getValue() instanceof ListValue existing) {
                 list = existing;
             } else {
                 throw new IllegalStateException(
@@ -161,8 +186,13 @@ public class MemoryStore implements DataStore {
                 list.addLast(value);
             }
 
-            return list;
-        }) instanceof ListValue list ? list.size() : 0;
+            result.set((long) list.size());
+
+            return currentEntry == null
+                    ? new Entry(list) : currentEntry;
+        });
+
+        return result.get();
     }
 
     @Override
@@ -171,15 +201,22 @@ public class MemoryStore implements DataStore {
 
         AtomicReference<String> result = new AtomicReference<>();
 
-        storage.computeIfPresent(key, (k, current) -> {
-            if (!(current instanceof ListValue list)) {
+        storage.computeIfPresent(key, (k, entry) -> {
+            if (entry.isExpired()) {
+                return null;
+            }
+            if (!(entry.getValue() instanceof ListValue list)) {
                 throw new IllegalStateException(
                         "WRONGTYPE Operation against a key holding the wrong kind of value");
             }
 
+            if (list.size() == 0) {
+                return null;
+            }
+
             result.set(list.removeFirst());
 
-            return list.size() == 0 ? null : list;
+            return list.size() == 0 ? null : entry;
         });
 
         return result.get();
@@ -191,15 +228,22 @@ public class MemoryStore implements DataStore {
 
         AtomicReference<String> result = new AtomicReference<>();
 
-        storage.computeIfPresent(key, (k, current) -> {
-            if (!(current instanceof ListValue list)) {
+        storage.computeIfPresent(key, (k, entry) -> {
+            if (entry.isExpired()) {
+                return null;
+            }
+            if (!(entry.getValue() instanceof ListValue list)) {
                 throw new IllegalStateException(
                         "WRONGTYPE Operation against a key holding the wrong kind of value");
             }
 
+            if (list.size() == 0) {
+                return null;
+            }
+
             result.set(list.removeLast());
 
-            return list.size() == 0 ? null : list;
+            return list.size() == 0 ? null : entry;
         });
 
         return result.get();
@@ -208,47 +252,28 @@ public class MemoryStore implements DataStore {
     @Override
     public List<String> lrange(String key, int start, int stop) {
         ListValue list = getExistingList(key);
-
         return list == null ? List.of() : list.range(start, stop);
     }
 
     @Override
     public long llen(String key) {
         ListValue list = getExistingList(key);
-
-        return list == null ? 0 : list.size();
+        return list == null ? 0L : list.size();
     }
 
-    private SetValue getOrCreateSet(String key) {
-    Value value = storage.compute(key, (k, current) -> {
-        if (current == null) {
-            return new SetValue();
-        }
+    private ListValue getExistingList(String key) {
+        Entry entry = getLiveEntry(key);
 
-        if (!(current instanceof SetValue)) {
-            throw new IllegalStateException(
-                    "WRONGTYPE Operation against a key holding the wrong kind of value");
-        }
-
-        return current;
-    });
-
-    return (SetValue) value;
-    }
-
-    private SetValue getExistingSet(String key) {
-        Value value = storage.get(key);
-
-        if (value == null) {
+        if (entry == null) {
             return null;
         }
 
-        if (!(value instanceof SetValue setValue)) {
+        if (!(entry.getValue() instanceof ListValue list)) {
             throw new IllegalStateException(
                     "WRONGTYPE Operation against a key holding the wrong kind of value");
         }
 
-        return setValue;
+        return list;
     }
 
     @Override
@@ -258,12 +283,15 @@ public class MemoryStore implements DataStore {
 
         AtomicReference<Long> added = new AtomicReference<>(0L);
 
-        storage.compute(key, (k, current) -> {
+        storage.compute(key, (k, currentEntry) -> {
+            if (currentEntry != null && currentEntry.isExpired()) {
+                currentEntry = null;
+            }
             SetValue set;
 
-            if (current == null) {
+            if (currentEntry == null) {
                 set = new SetValue();
-            } else if (current instanceof SetValue existing) {
+            } else if (currentEntry.getValue() instanceof SetValue existing) {
                 set = existing;
             } else {
                 throw new IllegalStateException(
@@ -279,7 +307,9 @@ public class MemoryStore implements DataStore {
             }
 
             added.set(count);
-            return set;
+
+            return currentEntry == null
+                    ? new Entry(set) : currentEntry;
         });
 
         return added.get();
@@ -292,8 +322,11 @@ public class MemoryStore implements DataStore {
 
         AtomicReference<Long> removed = new AtomicReference<>(0L);
 
-        storage.computeIfPresent(key, (k, current) -> {
-            if (!(current instanceof SetValue set)) {
+        storage.computeIfPresent(key, (k, entry) -> {
+            if (entry.isExpired()) {
+                return null;
+            }
+            if (!(entry.getValue() instanceof SetValue set)) {
                 throw new IllegalStateException(
                         "WRONGTYPE Operation against a key holding the wrong kind of value");
             }
@@ -307,11 +340,13 @@ public class MemoryStore implements DataStore {
             }
 
             removed.set(count);
-            return set.size() == 0 ? null : set;
+
+            return set.size() == 0 ? null : entry;
         });
 
         return removed.get();
     }
+
     @Override
     public boolean sismember(String key, String member) {
         SetValue set = getExistingSet(key);
@@ -323,37 +358,22 @@ public class MemoryStore implements DataStore {
         SetValue set = getExistingSet(key);
         return set == null ? List.of() : List.copyOf(set.members());
     }
-    private HashValue getOrCreateHash(String key) {
-        Value value = storage.compute(key, (k, current) -> {
-            if (current == null) {
-                return new HashValue();
-            }
 
-            if (!(current instanceof HashValue)) {
-                throw new IllegalStateException(
-                        "WRONGTYPE Operation against a key holding the wrong kind of value");
-            }
+    private SetValue getExistingSet(String key) {
+        Entry entry = getLiveEntry(key);
 
-            return current;
-        });
-
-        return (HashValue) value;
-    }
-
-    private HashValue getExistingHash(String key) {
-        Value value = storage.get(key);
-
-        if (value == null) {
+        if (entry == null) {
             return null;
         }
 
-        if (!(value instanceof HashValue hashValue)) {
+        if (!(entry.getValue() instanceof SetValue set)) {
             throw new IllegalStateException(
                     "WRONGTYPE Operation against a key holding the wrong kind of value");
         }
 
-        return hashValue;
+        return set;
     }
+
     @Override
     public long hset(String key, String field, String value) {
         Objects.requireNonNull(key, "Key cannot be null");
@@ -362,12 +382,15 @@ public class MemoryStore implements DataStore {
 
         AtomicReference<Long> added = new AtomicReference<>(0L);
 
-        storage.compute(key, (k, current) -> {
+        storage.compute(key, (k, currentEntry) -> {
+            if (currentEntry != null && currentEntry.isExpired()) {
+                currentEntry = null;
+            }
             HashValue hash;
 
-            if (current == null) {
+            if (currentEntry == null) {
                 hash = new HashValue();
-            } else if (current instanceof HashValue existing) {
+            } else if (currentEntry.getValue() instanceof HashValue existing) {
                 hash = existing;
             } else {
                 throw new IllegalStateException(
@@ -375,7 +398,9 @@ public class MemoryStore implements DataStore {
             }
 
             added.set(hash.put(field, value) ? 1L : 0L);
-            return hash;
+
+            return currentEntry == null
+                    ? new Entry(hash) : currentEntry;
         });
 
         return added.get();
@@ -384,7 +409,6 @@ public class MemoryStore implements DataStore {
     @Override
     public String hget(String key, String field) {
         HashValue hash = getExistingHash(key);
-
         return hash == null ? null : hash.get(field);
     }
 
@@ -393,28 +417,111 @@ public class MemoryStore implements DataStore {
         Objects.requireNonNull(key, "Key cannot be null");
         Objects.requireNonNull(field, "Field cannot be null");
 
-        final long[] removed = {0};
+        AtomicReference<Long> removed = new AtomicReference<>(0L);
 
-        storage.computeIfPresent(key, (k, current) -> {
-            if (!(current instanceof HashValue hash)) {
+        storage.computeIfPresent(key, (k, entry) -> {
+            if (entry.isExpired()) {
+                return null;
+            }
+            if (!(entry.getValue() instanceof HashValue hash)) {
                 throw new IllegalStateException(
                         "WRONGTYPE Operation against a key holding the wrong kind of value");
             }
 
             if (hash.remove(field)) {
-                removed[0] = 1;
+                removed.set(1L);
             }
 
-            return hash.size() == 0 ? null : hash;
+            return hash.size() == 0 ? null : entry;
         });
 
-        return removed[0];
+        return removed.get();
     }
 
     @Override
     public Map<String, String> hgetall(String key) {
         HashValue hash = getExistingHash(key);
-
         return hash == null ? Map.of() : hash.entries();
+    }
+
+    private HashValue getExistingHash(String key) {
+        Entry entry = getLiveEntry(key);
+
+        if (entry == null) {
+            return null;
+        }
+
+        if (!(entry.getValue() instanceof HashValue hash)) {
+            throw new IllegalStateException(
+                    "WRONGTYPE Operation against a key holding the wrong kind of value");
+        }
+
+        return hash;
+    }
+    @Override
+    public long expire(String key, long seconds) {
+        Objects.requireNonNull(key, "Key cannot be null");
+
+        long expirationTime = Math.addExact(
+                System.currentTimeMillis(),
+                Math.multiplyExact(seconds, 1000L)
+        );
+
+        AtomicReference<Long> result = new AtomicReference<>(0L);
+
+        storage.computeIfPresent(key, (k, entry) -> {
+            if (entry.isExpired()) {
+                return null;
+            }
+
+            result.set(1L);
+            return entry.withExpiration(expirationTime);
+        });
+
+        return result.get();
+    }
+
+    @Override
+    public long ttl(String key) {
+        Entry entry = getLiveEntry(key);
+
+        if (entry == null) {
+            return -2L;
+        }
+
+        if (!entry.hasExpiration()) {
+            return -1L;
+        }
+
+        long remainingMillis =
+                entry.getExpiresAtMillis() - System.currentTimeMillis();
+
+        return Math.max(0L, remainingMillis / 1000L);
+    }
+    
+    public int purgeExpiredEntries() {
+        int removedCount = 0;
+
+        for (Map.Entry<String, Entry> entry : storage.entrySet()) {
+            if (removeIfUnchangedAndExpired(entry.getKey(), entry.getValue())) {
+                removedCount++;
+            }
+        }
+
+        return removedCount;
+    }
+
+    boolean removeIfUnchangedAndExpired(String key, Entry expectedEntry) {
+        return expectedEntry.isExpired()
+                && storage.remove(key, expectedEntry);
+    }
+
+
+    private Entry getLiveEntry(String key) {
+        Objects.requireNonNull(key, "Key cannot be null");
+
+        return storage.computeIfPresent(key, (k, entry) ->
+                entry.isExpired() ? null : entry
+        );
     }
 }

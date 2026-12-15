@@ -17,6 +17,7 @@ import java.util.concurrent.Executors;
 
 import com.elysium.command.CommandExecutor;
 import com.elysium.storage.MemoryStore;
+import com.elysium.storage.ExpirationWorker;
 
 public class ElysiumServer implements AutoCloseable {
 
@@ -25,6 +26,8 @@ public class ElysiumServer implements AutoCloseable {
     private final ExecutorService clientPool;
 
     private ServerSocket serverSocket;
+    private ExpirationWorker expirationWorker;
+    private boolean closed;
 
     public ElysiumServer(int port) {
         this(port, new CommandExecutor(new MemoryStore()));
@@ -43,14 +46,20 @@ public class ElysiumServer implements AutoCloseable {
         this.clientPool = Executors.newFixedThreadPool(10);
     }
 
-    public void start() throws IOException {
-        if (serverSocket != null && !serverSocket.isClosed()) {
-            throw new IllegalStateException("Server is already running");
+    public synchronized void start() throws IOException {
+        if (closed) {
+            throw new IllegalStateException(
+                    "Server cannot be restarted after shutdown");
         }
 
         serverSocket = new ServerSocket();
         serverSocket.setReuseAddress(true);
         serverSocket.bind(new InetSocketAddress(port));
+
+        if (executor.getDataStore() instanceof MemoryStore memoryStore) {
+            expirationWorker = new ExpirationWorker(memoryStore, 1000);
+            expirationWorker.start();
+        }
 
         System.out.println(
                 "ElysiumServer started on port "
@@ -154,9 +163,19 @@ public class ElysiumServer implements AutoCloseable {
     }
 
     @Override
-    public void close() throws IOException {
+    public synchronized void close() throws IOException {
+        if (closed) {
+            return;
+        }
+
+        closed = true;
+
         if (serverSocket != null && !serverSocket.isClosed()) {
             serverSocket.close();
+        }
+
+        if (expirationWorker != null) {
+            expirationWorker.close();
         }
 
         clientPool.shutdownNow();

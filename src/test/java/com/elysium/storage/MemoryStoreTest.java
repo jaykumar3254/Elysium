@@ -3,6 +3,9 @@ package com.elysium.storage;
 import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
+import com.elysium.model.StringValue;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -331,6 +334,240 @@ void shouldHandleConcurrentOperationsOnDifferentKeys() throws Exception {
     } finally {
         executor.shutdownNow();
     }
+}
+
+@Test
+void ttlShouldReturnMinusTwoForMissingKey() {
+    assertEquals(-2L, store.ttl("missing"));
+}
+
+@Test
+void ttlShouldReturnMinusOneForKeyWithoutExpiration() {
+    store.set("name", "Elysium");
+
+    assertEquals(-1L, store.ttl("name"));
+}
+
+@Test
+void ttlShouldReturnRemainingSeconds() {
+    store.set("name", "Elysium");
+    store.expire("name", 60);
+
+    long ttl = store.ttl("name");
+
+    assertTrue(ttl >= 58 && ttl <= 60);
+}
+
+@Test
+void ttlShouldReturnMinusTwoForExpiredKey() {
+    store.set("name", "Elysium");
+    store.expire("name", 0);
+
+    assertEquals(-2L, store.ttl("name"));
+    assertFalse(store.exists("name"));
+}
+
+@Test
+void getShouldRemoveExpiredKey() {
+    store.set("name", "Elysium");
+    store.expire("name", 0);
+
+    assertNull(store.get("name"));
+    assertFalse(store.exists("name"));
+}
+
+@Test
+void incrementShouldTreatExpiredKeyAsMissing() {
+    store.set("counter", "100");
+    store.expire("counter", 0);
+
+    assertEquals(1L, store.increment("counter"));
+    assertEquals("1", store.get("counter"));
+}
+
+@Test
+void setShouldReplaceExpiredKey() {
+    store.set("name", "OldValue");
+    store.expire("name", 0);
+
+    store.set("name", "NewValue");
+
+    assertEquals("NewValue", store.get("name"));
+}
+
+@Test
+void expireShouldReturnZeroForAlreadyExpiredKey() {
+    store.set("name", "Elysium");
+    store.expire("name", 0);
+
+    assertEquals(0L, store.expire("name", 60));
+    assertFalse(store.exists("name"));
+}
+
+@Test
+void purgeExpiredEntriesShouldRemoveExpiredKeys() {
+    MemoryStore store = new MemoryStore();
+
+    store.set("expired", "value");
+    store.set("active", "value");
+
+    store.expire("expired", 0);
+
+    int removed = store.purgeExpiredEntries();
+
+    assertEquals(1, removed);
+    assertFalse(store.exists("expired"));
+    assertTrue(store.exists("active"));
+}
+
+
+@Test
+void expiredListShouldBehaveAsMissing() {
+    store.rpush("list", List.of("one", "two"));
+    store.expire("list", 0);
+
+    assertEquals(List.of(), store.lrange("list", 0, -1));
+    assertEquals(0L, store.llen("list"));
+    assertFalse(store.exists("list"));
+}
+
+@Test
+void expiredSetShouldBehaveAsMissing() {
+    store.sadd("set", List.of("one", "two"));
+    store.expire("set", 0);
+
+    assertEquals(List.of(), store.smembers("set"));
+    assertFalse(store.sismember("set", "one"));
+    assertFalse(store.exists("set"));
+}
+
+@Test
+void expiredHashShouldBehaveAsMissing() {
+    store.hset("hash", "name", "Elysium");
+    store.expire("hash", 0);
+
+    assertNull(store.hget("hash", "name"));
+    assertTrue(store.hgetall("hash").isEmpty());
+    assertFalse(store.exists("hash"));
+}
+
+
+@Test
+void listMutationShouldPreserveExpiration() {
+    store.rpush("list", List.of("one"));
+    store.expire("list", 60);
+
+    store.lpush("list", List.of("two"));
+
+    assertTrue(store.ttl("list") > 0);
+    assertTrue(store.ttl("list") <= 60);
+}
+
+@Test
+void setMutationShouldPreserveExpiration() {
+    store.sadd("set", List.of("one"));
+    store.expire("set", 60);
+
+    store.sadd("set", List.of("two"));
+
+    assertTrue(store.ttl("set") > 0);
+    assertTrue(store.ttl("set") <= 60);
+}
+
+@Test
+void hashMutationShouldPreserveExpiration() {
+    store.hset("hash", "name", "Elysium");
+    store.expire("hash", 60);
+
+    store.hset("hash", "version", "1.0");
+
+    assertTrue(store.ttl("hash") > 0);
+    assertTrue(store.ttl("hash") <= 60);
+}
+
+@Test
+void incrementShouldPreserveExpiration() {
+    store.set("counter", "10");
+    store.expire("counter", 60);
+
+    store.increment("counter");
+
+    assertTrue(store.ttl("counter") > 0);
+    assertTrue(store.ttl("counter") <= 60);
+}
+
+
+@Test
+void expireShouldResetExistingExpiration() {
+    store.set("name", "Elysium");
+
+    store.expire("name", 2);
+    store.expire("name", 60);
+
+    assertTrue(store.ttl("name") >= 58);
+}
+
+@Test
+void setShouldClearExistingExpiration() {
+    store.set("name", "Elysium");
+    store.expire("name", 60);
+
+    store.set("name", "NewValue");
+
+    assertEquals("NewValue", store.get("name"));
+    assertEquals(-1L, store.ttl("name"));
+}
+
+
+@Test
+void lpushShouldRecreateExpiredList() {
+    store.rpush("list", List.of("old"));
+    store.expire("list", 0);
+
+    assertEquals(1L, store.lpush("list", List.of("new")));
+    assertEquals(List.of("new"), store.lrange("list", 0, -1));
+    assertEquals(-1L, store.ttl("list"));
+}
+
+@Test
+void saddShouldRecreateExpiredSet() {
+    store.sadd("set", List.of("old"));
+    store.expire("set", 0);
+
+    assertEquals(1L, store.sadd("set", List.of("new")));
+    assertEquals(List.of("new"), store.smembers("set"));
+    assertEquals(-1L, store.ttl("set"));
+}
+
+@Test
+void hsetShouldRecreateExpiredHash() {
+    store.hset("hash", "old", "value");
+    store.expire("hash", 0);
+
+    assertEquals(1L, store.hset("hash", "new", "value"));
+    assertNull(store.hget("hash", "old"));
+    assertEquals("value", store.hget("hash", "new"));
+    assertEquals(-1L, store.ttl("hash"));
+}
+
+
+@Test
+void cleanupShouldNotRemoveReplacedEntry() {
+    store.set("session", "old");
+    store.expire("session", 0);
+
+    Entry expiredEntry = new Entry(
+            new StringValue("old"),
+            System.currentTimeMillis() - 1000
+    );
+
+    store.set("session", "new");
+
+    assertFalse(
+            store.removeIfUnchangedAndExpired("session", expiredEntry)
+    );
+
+    assertEquals("new", store.get("session"));
 }
 
 }

@@ -359,4 +359,84 @@ void shouldReturnErrorForInvalidDecrArguments() {
     assertTrue(executor.execute("DECR counter extra").startsWith("ERR "));
 }
 
+@Test
+void shouldExecuteExpireForExistingKey() {
+    executor.execute("SET mykey hello");
+
+    assertEquals("1", executor.execute("EXPIRE mykey 60"));
+    assertEquals("hello", store.get("mykey"));
+}
+
+@Test
+void shouldExecuteExpireForMissingKey() {
+    assertEquals("0", executor.execute("EXPIRE missing 60"));
+}
+
+@Test
+void shouldExecuteExpireCaseInsensitively() {
+    executor.execute("SET mykey hello");
+
+    assertEquals("1", executor.execute("expire mykey 60"));
+}
+
+@Test
+void shouldExecuteExpireWithZeroSeconds() {
+    executor.execute("SET mykey hello");
+
+    assertEquals("1", executor.execute("EXPIRE mykey 0"));
+}
+
+@Test
+void shouldExecuteExpireWithNegativeSeconds() {
+    executor.execute("SET mykey hello");
+
+    assertEquals("1", executor.execute("EXPIRE mykey -10"));
+}
+
+@Test
+void shouldReturnErrorForInvalidExpireSeconds() {
+    executor.execute("SET mykey hello");
+
+    String response = executor.execute("EXPIRE mykey abc");
+
+    assertTrue(response.startsWith("ERR "));
+    assertEquals("hello", store.get("mykey"));
+}
+
+@Test
+void shouldReturnErrorForInvalidExpireArguments() {
+    assertTrue(executor.execute("EXPIRE").startsWith("ERR "));
+    assertTrue(executor.execute("EXPIRE mykey").startsWith("ERR "));
+    assertTrue(executor.execute("EXPIRE mykey 60 extra").startsWith("ERR "));
+}
+@Test
+void ttlCommandShouldReturnMinusTwoForMissingKey() {
+    assertEquals("-2", executor.execute("TTL missing"));
+}
+
+@Test
+void ttlCommandShouldReturnMinusOneForPersistentKey() {
+    executor.execute("SET name Elysium");
+
+    assertEquals("-1", executor.execute("TTL name"));
+}
+
+@Test
+void ttlCommandShouldReturnRemainingSeconds() {
+    executor.execute("SET name Elysium");
+    executor.execute("EXPIRE name 60");
+
+    long ttl = Long.parseLong(executor.execute("TTL name"));
+
+    assertTrue(ttl >= 58 && ttl <= 60);
+}
+
+@Test
+void ttlCommandShouldReturnMinusTwoForExpiredKey() {
+    executor.execute("SET name Elysium");
+    executor.execute("EXPIRE name 0");
+
+    assertEquals("-2", executor.execute("TTL name"));
+    assertEquals("0", executor.execute("EXISTS name"));
+}
 }
