@@ -4,6 +4,7 @@ import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.elysium.config.MemoryConfig;
 import com.elysium.model.StringValue;
 
 import java.util.ArrayList;
@@ -16,6 +17,39 @@ import static org.junit.jupiter.api.Assertions.*;
 class MemoryStoreTest {
 
     private MemoryStore store;
+
+        @Test
+    void shouldUseDefaultMaximumMemory() {
+        MemoryStore defaultStore = new MemoryStore();
+
+        assertEquals(
+                512L * 1024 * 1024,
+                defaultStore.getMaxMemoryBytes()
+        );
+    }
+
+    @Test
+    void shouldUseCustomMaximumMemory() {
+        long customLimit = 100L * 1024 * 1024;
+
+        MemoryStore customStore =
+                new MemoryStore(new MemoryConfig(customLimit));
+
+        assertEquals(customLimit, customStore.getMaxMemoryBytes());
+    }
+
+    @Test
+    void shouldRejectZeroOrNegativeMaximumMemory() {
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new MemoryConfig(0)
+        );
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new MemoryConfig(-1)
+        );
+    }
 
     @BeforeEach
     void setUp() {

@@ -20,9 +20,29 @@ import com.elysium.monitor.KeyInfo;
 import java.util.ArrayList;
 import java.util.Comparator;
 
+import com.elysium.config.MemoryConfig;
+
 public class MemoryStore implements DataStore {
 
-    private final ConcurrentMap<String, Entry> storage = new ConcurrentHashMap<>();
+    private final MemoryConfig memoryConfig;
+
+    private final ConcurrentMap<String, Entry> storage =
+        new ConcurrentHashMap<>();
+
+    public MemoryStore() {
+        this(MemoryConfig.fromSystemProperties());
+    }
+
+    public MemoryStore(MemoryConfig memoryConfig) {
+        this.memoryConfig = Objects.requireNonNull(
+                memoryConfig,
+                "MemoryConfig cannot be null"
+        );
+    }
+
+    public long getMaxMemoryBytes() {
+        return memoryConfig.getMaxMemoryBytes();
+    }
 
     @Override
     public void set(String key, String value) {

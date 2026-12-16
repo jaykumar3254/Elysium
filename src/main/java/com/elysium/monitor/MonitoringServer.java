@@ -16,24 +16,6 @@ import java.util.Objects;
 public final class MonitoringServer implements AutoCloseable {
 
     private static final String MONITOR_PATH = "/monitor/info";
-
-    private static final long DEFAULT_MAX_MEMORY_BYTES =
-        512L * 1024 * 1024;
-
-    private static final long MAX_MEMORY_BYTES =
-            Long.getLong(
-                    "elysium.max-memory-bytes",
-                    DEFAULT_MAX_MEMORY_BYTES
-            );
-
-    static {
-        if (MAX_MEMORY_BYTES <= 0) {
-            throw new IllegalArgumentException(
-                    "Maximum memory must be greater than zero"
-            );
-        }
-    }
-
     private final HttpServer httpServer;
     private final CommandExecutor executor;
 
@@ -156,19 +138,22 @@ public final class MonitoringServer implements AutoCloseable {
     private String buildMonitoringResponse() {
 
         MemoryMetrics metrics = executor.getMetrics();
-
         long totalKeys = 0;
         long usedMemoryBytes = 0;
+        long maxMemoryBytes = 0;
 
         if (executor.getDataStore() instanceof MemoryStore memoryStore) {
             totalKeys = memoryStore.getTotalKeyCount();
-
+            
             usedMemoryBytes =
                     memoryStore.getEstimatedMemoryUsageBytes();
+
+            maxMemoryBytes = memoryStore.getMaxMemoryBytes();
         }
 
-        double memoryUsagePercent =
-                (usedMemoryBytes * 100.0) / MAX_MEMORY_BYTES;
+        double memoryUsagePercent = maxMemoryBytes > 0
+            ? (usedMemoryBytes * 100.0) / maxMemoryBytes
+            : 0.0;
 
         return String.format(
                 java.util.Locale.ROOT,
@@ -191,7 +176,7 @@ public final class MonitoringServer implements AutoCloseable {
                 """,
                 totalKeys,
                 usedMemoryBytes,
-                MAX_MEMORY_BYTES,
+                maxMemoryBytes,
                 memoryUsagePercent,
                 metrics.getActiveConnections(),
                 metrics.getGetCount(),
