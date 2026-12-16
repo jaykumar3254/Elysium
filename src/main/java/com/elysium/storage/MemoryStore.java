@@ -19,6 +19,8 @@ import com.elysium.monitor.KeyInfo;
 
 import com.elysium.config.MemoryConfig;
 
+import com.elysium.persistence.SnapshotData;
+
 public class MemoryStore implements DataStore {
 
     private final MemoryConfig memoryConfig;
@@ -1042,6 +1044,152 @@ private void ensureCapacity(String protectedKey, Entry replacement) {
                 "Memory limit could not be satisfied"
         );
     }
+}
+
+
+/**
+ * Creates a consistent, independent snapshot of the current store.
+ * Expired entries are excluded.
+ */
+public SnapshotData createSnapshot() {
+
+    synchronized (memoryLock) {
+        purgeExpiredEntriesLocked();
+
+        Map<String, Entry> snapshotEntries = new java.util.LinkedHashMap<>();
+
+        for (Map.Entry<String, Entry> item : storage.entrySet()) {
+            snapshotEntries.put(
+                    item.getKey(),
+                    copyEntry(item.getValue()));
+        }
+
+        List<String> accessOrder =
+                evictionPolicy.getKeysInAccessOrder();
+
+        accessOrder = accessOrder.stream()
+                .filter(snapshotEntries::containsKey)
+                .toList();
+
+        return new SnapshotData(snapshotEntries, accessOrder);
+    }
+}
+
+/**
+ * Restores a fully validated snapshot.
+ *
+ * The existing store remains unchanged if validation fails.
+ * Expired entries are discarded.
+ */
+public void restoreSnapshot(SnapshotData snapshot) {
+
+    Objects.requireNonNull(snapshot, "Snapshot cannot be null");
+
+    synchronized (memoryLock) {
+
+        Map<String, Entry> restoredEntries =
+                new java.util.LinkedHashMap<>();
+
+        long restoredMemory = 0L;
+
+        for (Map.Entry<String, Entry> item
+                : snapshot.getEntries().entrySet()) {
+
+            String key = Objects.requireNonNull(
+                    item.getKey(), "Snapshot key cannot be null");
+
+            Entry entry = Objects.requireNonNull(
+                    item.getValue(), "Snapshot entry cannot be null");
+
+            if (entry.isExpired()) {
+                continue;
+            }
+
+            Entry copy = copyEntry(entry);
+
+            restoredMemory = Math.addExact(
+                    restoredMemory,
+                    getEntryMemoryBytes(key, copy));
+
+            if (restoredMemory > memoryConfig.getMaxMemoryBytes()) {
+                throw new IllegalStateException(
+                        "Snapshot exceeds configured maximum memory");
+            }
+
+            restoredEntries.put(key, copy);
+        }
+
+        // Validate LRU metadata before changing the live store.
+        List<String> restoredOrder = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+
+        for (String key : snapshot.getAccessOrder()) {
+            if (restoredEntries.containsKey(key) && seen.add(key)) {
+                restoredOrder.add(key);
+            }
+        }
+
+        if (restoredOrder.size() != restoredEntries.size()) {
+            throw new IllegalArgumentException(
+                    "Snapshot access order is incomplete");
+        }
+
+        // All validation is complete. Publish the restored state.
+        storage.clear();
+        evictionPolicy.clear();
+
+        storage.putAll(restoredEntries);
+
+        for (String key : restoredOrder) {
+            evictionPolicy.recordAccess(key);
+        }
+
+        // Restoration is not an eviction event.
+    }
+}
+
+/**
+ * Deep-copies an Entry and its underlying Value.
+ */
+private Entry copyEntry(Entry entry) {
+
+    Value value = entry.getValue();
+    Value copy;
+
+    if (value instanceof StringValue stringValue) {
+        copy = new StringValue(stringValue.getValue());
+
+    } else if (value instanceof ListValue listValue) {
+        ListValue listCopy = new ListValue();
+
+        for (String item : listValue.range(0, -1)) {
+            listCopy.addLast(item);
+        }
+
+        copy = listCopy;
+
+    } else if (value instanceof SetValue setValue) {
+        SetValue setCopy = new SetValue();
+
+        for (String member : setValue.members()) {
+            setCopy.add(member);
+        }
+
+        copy = setCopy;
+
+    } else if (value instanceof HashValue hashValue) {
+        HashValue hashCopy = new HashValue();
+
+        hashValue.entries().forEach(hashCopy::put);
+
+        copy = hashCopy;
+
+    } else {
+        throw new IllegalArgumentException(
+                "Unsupported snapshot value type");
+    }
+
+    return new Entry(copy, entry.getExpiresAtMillis());
 }
 
 

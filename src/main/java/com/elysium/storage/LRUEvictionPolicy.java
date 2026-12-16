@@ -88,4 +88,11 @@ public final class LRUEvictionPolicy {
                     .toList();
         }
 
+/**
+ * Returns a stable copy of all keys from LRU to MRU.
+ */
+public synchronized List<String> getKeysInAccessOrder() {
+    return List.copyOf(accessOrder.keySet());
+}
+
 }

@@ -20,6 +20,12 @@ import com.elysium.monitor.MonitoringServer;
 import com.elysium.storage.MemoryStore;
 import com.elysium.storage.ExpirationWorker;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import com.elysium.persistence.SnapshotData;
+import com.elysium.persistence.SnapshotManager;
+
 public class ElysiumServer implements AutoCloseable {
 
     private final int port;
@@ -32,6 +38,8 @@ public class ElysiumServer implements AutoCloseable {
 
     private final int monitoringPort;
     private MonitoringServer monitoringServer;
+
+    private final Path snapshotPath;
 
     public ElysiumServer(int port) {
         this(port, 8080, new CommandExecutor(new MemoryStore()));
@@ -50,6 +58,21 @@ public class ElysiumServer implements AutoCloseable {
             int monitoringPort,
             CommandExecutor executor) {
 
+        this(
+                port,
+                monitoringPort,
+                executor,
+                Path.of(System.getProperty(
+                        "elysium.snapshot-file",
+                        "data/elysium.snapshot")));
+    }
+
+    public ElysiumServer(
+            int port,
+            int monitoringPort,
+            CommandExecutor executor,
+            Path snapshotPath) {
+
         if (port < 1 || port > 65535) {
             throw new IllegalArgumentException(
                     "TCP port must be between 1 and 65535");
@@ -66,8 +89,62 @@ public class ElysiumServer implements AutoCloseable {
         this.executor = Objects.requireNonNull(
                 executor, "CommandExecutor cannot be null");
 
+        this.snapshotPath = Objects.requireNonNull(
+                snapshotPath, "Snapshot path cannot be null");
+
         this.clientPool = Executors.newFixedThreadPool(10);
     }
+    private void restoreSnapshotIfPresent() throws IOException {
+
+            if (Files.notExists(snapshotPath)) {
+                System.out.println(
+                        "No snapshot found. Starting with an empty store.");
+                return;
+            }
+
+            if (!Files.exists(snapshotPath)) {
+                throw new IOException(
+                        "Cannot determine whether snapshot exists: "
+                                + snapshotPath);
+            }
+
+            if (!(executor.getDataStore() instanceof MemoryStore memoryStore)) {
+                throw new IOException(
+                        "Snapshot restoration requires a MemoryStore");
+            }
+
+            try {
+                SnapshotData snapshot = SnapshotManager.load(snapshotPath);
+
+                memoryStore.restoreSnapshot(snapshot);
+
+                System.out.println(
+                        "Snapshot restored successfully from: "
+                                + snapshotPath);
+
+            } catch (IOException | RuntimeException e) {
+                throw new IOException(
+                        "Failed to restore Elysium snapshot from: "
+                                + snapshotPath,
+                        e);
+            }
+        }
+
+    public synchronized void saveSnapshot() throws IOException {
+
+        if (!(executor.getDataStore() instanceof MemoryStore memoryStore)) {
+            throw new IOException(
+                    "Snapshot saving requires a MemoryStore");
+        }
+
+        SnapshotData snapshot = memoryStore.createSnapshot();
+
+        SnapshotManager.save(snapshot, snapshotPath);
+
+        System.out.println(
+                "Snapshot saved successfully to: " + snapshotPath);
+    }
+
     public synchronized void start() throws IOException {
         if (closed) {
             throw new IllegalStateException(
@@ -77,6 +154,7 @@ public class ElysiumServer implements AutoCloseable {
         if (serverSocket != null && !serverSocket.isClosed()) {
             throw new IllegalStateException("Server is already started");
         }
+        restoreSnapshotIfPresent();
 
         serverSocket = new ServerSocket();
         serverSocket.setReuseAddress(true);
