@@ -16,7 +16,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import com.elysium.command.CommandExecutor;
+import com.elysium.monitor.MonitoringServer;
 import com.elysium.storage.MemoryStore;
+import com.elysium.storage.ExpirationWorker;
 
 public class ElysiumServer implements AutoCloseable {
 
@@ -25,36 +27,91 @@ public class ElysiumServer implements AutoCloseable {
     private final ExecutorService clientPool;
 
     private ServerSocket serverSocket;
+    private ExpirationWorker expirationWorker;
+    private boolean closed;
+
+    private final int monitoringPort;
+    private MonitoringServer monitoringServer;
 
     public ElysiumServer(int port) {
-        this(port, new CommandExecutor(new MemoryStore()));
+        this(port, 8080, new CommandExecutor(new MemoryStore()));
     }
 
     public ElysiumServer(int port, CommandExecutor executor) {
+        this(port, 8080, executor);
+    }
+
+    public ElysiumServer(int port, int monitoringPort) {
+        this(port, monitoringPort, new CommandExecutor(new MemoryStore()));
+    }
+
+    public ElysiumServer(
+            int port,
+            int monitoringPort,
+            CommandExecutor executor) {
+
         if (port < 1 || port > 65535) {
             throw new IllegalArgumentException(
-                    "Port must be between 1 and 65535");
+                    "TCP port must be between 1 and 65535");
+        }
+
+        if (monitoringPort < 0 || monitoringPort > 65535) {
+            throw new IllegalArgumentException(
+                    "Monitoring port must be between 0 and 65535");
         }
 
         this.port = port;
+        this.monitoringPort = monitoringPort;
+
         this.executor = Objects.requireNonNull(
                 executor, "CommandExecutor cannot be null");
 
         this.clientPool = Executors.newFixedThreadPool(10);
     }
+    public synchronized void start() throws IOException {
+        if (closed) {
+            throw new IllegalStateException(
+                    "Server cannot be restarted after shutdown");
+        }
 
-    public void start() throws IOException {
         if (serverSocket != null && !serverSocket.isClosed()) {
-            throw new IllegalStateException("Server is already running");
+            throw new IllegalStateException("Server is already started");
         }
 
         serverSocket = new ServerSocket();
         serverSocket.setReuseAddress(true);
         serverSocket.bind(new InetSocketAddress(port));
 
+        try {
+            monitoringServer =
+                    new MonitoringServer(monitoringPort, executor);
+
+            monitoringServer.start();
+
+            if (executor.getDataStore() instanceof MemoryStore memoryStore) {
+                expirationWorker = new ExpirationWorker(memoryStore, 1000);
+                expirationWorker.start();
+            }
+
+        } catch (IOException | RuntimeException e) {
+            if (monitoringServer != null) {
+                monitoringServer.close();
+                monitoringServer = null;
+            }
+
+            serverSocket.close();
+            serverSocket = null;
+
+            throw e;
+        }
+
         System.out.println(
                 "ElysiumServer started on port "
                         + serverSocket.getLocalPort());
+
+        System.out.println(
+                "Monitoring API available on port "
+                        + monitoringServer.getPort());
     }
 
     // Existing single-client method retained for backward compatibility.
@@ -62,7 +119,7 @@ public class ElysiumServer implements AutoCloseable {
         ensureServerStarted();
 
         try (Socket clientSocket = serverSocket.accept()) {
-            handleClient(clientSocket);
+            handleTrackedClient(clientSocket);
         }
     }
 
@@ -80,14 +137,16 @@ public class ElysiumServer implements AutoCloseable {
                         "Client connected: "
                                 + clientSocket.getRemoteSocketAddress());
 
-                clientPool.submit(() -> {
-                    try (clientSocket) {
-                        handleClient(clientSocket);
-                    } catch (IOException e) {
-                        System.err.println(
-                                "Client handling error: " + e.getMessage());
-                    }
-                });
+                
+                    clientPool.submit(() -> {
+                        try (clientSocket) {
+                            handleTrackedClient(clientSocket);
+                        } catch (IOException e) {
+                            System.err.println(
+                                    "Client handling error: " + e.getMessage());
+                        }
+                    });
+
             }
         } catch (SocketException e) {
             if (!serverSocket.isClosed()) {
@@ -154,9 +213,23 @@ public class ElysiumServer implements AutoCloseable {
     }
 
     @Override
-    public void close() throws IOException {
+    public synchronized void close() throws IOException {
+        if (closed) {
+            return;
+        }
+
+        closed = true;
+
         if (serverSocket != null && !serverSocket.isClosed()) {
             serverSocket.close();
+        }
+
+        if (expirationWorker != null) {
+            expirationWorker.close();
+        }
+        if (monitoringServer != null) {
+            monitoringServer.close();
+            monitoringServer = null;
         }
 
         clientPool.shutdownNow();
@@ -174,5 +247,22 @@ public class ElysiumServer implements AutoCloseable {
             System.err.println(
                     "Server error: " + e.getMessage());
         }
+    }
+    private void handleTrackedClient(Socket clientSocket) throws IOException {
+        executor.getMetrics().incrementActiveConnections();
+
+        try {
+            handleClient(clientSocket);
+        } finally {
+            executor.getMetrics().decrementActiveConnections();
+        }
+    }
+    public int getMonitoringPort() {
+        if (monitoringServer == null) {
+            throw new IllegalStateException(
+                    "Monitoring server has not been started");
+        }
+
+        return monitoringServer.getPort();
     }
 }

@@ -34,4 +34,24 @@ public final class HashValue implements Value {
     public synchronized int size() {
         return values.size();
     }
+    @Override
+    public synchronized long estimatedMemoryBytes() {
+        long total = 0;
+
+        for (Map.Entry<String, String> entry : values.entrySet()) {
+            total = Math.addExact(
+                    total,
+                    entry.getKey().getBytes(
+                            java.nio.charset.StandardCharsets.UTF_8).length
+            );
+
+            total = Math.addExact(
+                    total,
+                    entry.getValue().getBytes(
+                            java.nio.charset.StandardCharsets.UTF_8).length
+            );
+        }
+
+        return total;
+    }
 }

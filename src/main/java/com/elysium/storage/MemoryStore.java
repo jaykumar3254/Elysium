@@ -3,75 +3,189 @@ package com.elysium.storage;
 
 import com.elysium.model.HashValue;
 import com.elysium.model.ListValue;
+import com.elysium.model.SetValue;
 import com.elysium.model.StringValue;
 import com.elysium.model.Value;
 
-import com.elysium.model.SetValue;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.atomic.AtomicReference;
-import com.elysium.model.HashValue;
-import java.util.Map;
+
+import com.elysium.monitor.KeyInfo;
+
+import com.elysium.config.MemoryConfig;
 
 public class MemoryStore implements DataStore {
 
-    private final ConcurrentMap<String, Value> storage =
-            new ConcurrentHashMap<>();
+    private final MemoryConfig memoryConfig;
 
-    @Override
-    public void set(String key, String value) {
-        storage.put(
-                Objects.requireNonNull(key, "Key cannot be null"),
-                new StringValue(value)
+    private final LRUEvictionPolicy evictionPolicy =
+        new LRUEvictionPolicy();
+
+    private final ConcurrentMap<String, Entry> storage =
+        new ConcurrentHashMap<>();
+
+    private final Object memoryLock = new Object();
+
+    private final java.util.concurrent.atomic.AtomicLong evictedKeyCount =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    public MemoryStore() {
+        this(MemoryConfig.fromSystemProperties());
+    }
+
+    public MemoryStore(MemoryConfig memoryConfig) {
+        this.memoryConfig = Objects.requireNonNull(
+                memoryConfig,
+                "MemoryConfig cannot be null"
         );
     }
 
+    public long getMaxMemoryBytes() {
+        return memoryConfig.getMaxMemoryBytes();
+    }
+    public String getMemoryStatus(double usagePercent) {
+        return memoryConfig.getMemoryStatus(usagePercent);
+    }
+
+    
+    @Override
+    public void set(String key, String value) {
+        Objects.requireNonNull(key, "Key cannot be null");
+        Objects.requireNonNull(value, "Value cannot be null");
+
+        synchronized (memoryLock) {
+            Entry replacement = new Entry(new StringValue(value));
+
+            ensureCapacity(key, replacement);
+
+            storage.put(key, replacement);
+            evictionPolicy.recordAccess(key);
+        }
+    }
+
+
     @Override
     public String get(String key) {
-        Value value = storage.get(key);
+        Objects.requireNonNull(key, "Key cannot be null");
 
-        if (value == null) {
-            return null;
+        synchronized (memoryLock) {
+            Entry entry = storage.get(key);
+
+            if (entry == null) {
+                return null;
+            }
+
+            if (entry.isExpired()) {
+                storage.remove(key, entry);
+                evictionPolicy.remove(key);
+                return null;
+            }
+
+            if (!(entry.getValue() instanceof StringValue stringValue)) {
+                throw new IllegalStateException(
+                        "WRONGTYPE Operation against a key holding the wrong kind of value"
+                );
+            }
+
+            evictionPolicy.recordAccess(key);
+
+            return stringValue.getValue();
         }
-
-        if (!(value instanceof StringValue stringValue)) {
-            throw new IllegalStateException("WRONGTYPE Operation against a key holding the wrong kind of value");
-        }
-
-        return stringValue.getValue();
     }
 
     @Override
     public void delete(String key) {
-        storage.remove(key);
+        Objects.requireNonNull(key, "Key cannot be null");
+
+        synchronized (memoryLock) {
+            storage.remove(key);
+            evictionPolicy.remove(key);
+        }
     }
 
     @Override
-    public boolean exists(String key) {
-        return storage.containsKey(key);
-    }
+        public boolean exists(String key) {
+            return getLiveEntry(key) != null;
+        }
 
+    
     @Override
     public long increment(String key) {
         Objects.requireNonNull(key, "Key cannot be null");
 
-        return Long.parseLong(storage.compute(key, (k, currentValue) -> {
+        synchronized (memoryLock) {
+            Entry currentEntry = storage.get(key);
+
+            if (currentEntry != null && currentEntry.isExpired()) {
+                storage.remove(key, currentEntry);
+                evictionPolicy.remove(key);
+                currentEntry = null;
+            }
+
+            Value currentValue = currentEntry == null
+                    ? null : currentEntry.getValue();
+
             long current = getNumericValue(currentValue);
-            return new StringValue(String.valueOf(Math.addExact(current, 1L)));
-        }) instanceof StringValue value ? value.getValue() : "0");
+            long updated = Math.addExact(current, 1L);
+
+            long expiration = currentEntry == null
+                    ? 0L : currentEntry.getExpiresAtMillis();
+
+            Entry replacement = new Entry(
+                    new StringValue(String.valueOf(updated)),
+                    expiration
+            );
+
+            ensureCapacity(key, replacement);
+
+            storage.put(key, replacement);
+            evictionPolicy.recordAccess(key);
+
+            return updated;
+        }
     }
 
     @Override
     public long decrement(String key) {
         Objects.requireNonNull(key, "Key cannot be null");
 
-        return Long.parseLong(storage.compute(key, (k, currentValue) -> {
+        synchronized (memoryLock) {
+            Entry currentEntry = storage.get(key);
+
+            if (currentEntry != null && currentEntry.isExpired()) {
+                storage.remove(key, currentEntry);
+                evictionPolicy.remove(key);
+                currentEntry = null;
+            }
+
+            Value currentValue = currentEntry == null
+                    ? null : currentEntry.getValue();
+
             long current = getNumericValue(currentValue);
-            return new StringValue(String.valueOf(Math.subtractExact(current, 1L)));
-        }) instanceof StringValue value ? value.getValue() : "0");
+            long updated = Math.subtractExact(current, 1L);
+
+            long expiration = currentEntry == null
+                    ? 0L : currentEntry.getExpiresAtMillis();
+
+            Entry replacement = new Entry(
+                    new StringValue(String.valueOf(updated)),
+                    expiration
+            );
+
+            ensureCapacity(key, replacement);
+
+            storage.put(key, replacement);
+            evictionPolicy.recordAccess(key);
+
+            return updated;
+        }
     }
+
 
     private long getNumericValue(Value value) {
         if (value == null) {
@@ -79,65 +193,59 @@ public class MemoryStore implements DataStore {
         }
 
         if (!(value instanceof StringValue stringValue)) {
-            throw new IllegalStateException("WRONGTYPE Operation against a key holding the wrong kind of value");
+            throw new IllegalStateException(
+                    "WRONGTYPE Operation against a key holding the wrong kind of value");
         }
 
         return Long.parseLong(stringValue.getValue());
     }
 
-    private ListValue getOrCreateList(String key) {
-        Value value = storage.compute(key, (k, current) -> {
-            if (current == null) {
-                return new ListValue();
-            }
-
-            if (!(current instanceof ListValue)) {
-                throw new IllegalStateException("WRONGTYPE Operation against a key holding the wrong kind of value");
-            }
-
-            return current;
-        });
-
-        return (ListValue) value;
-    }
-
-    private ListValue getExistingList(String key) {
-        Value value = storage.get(key);
-
-        if (value == null) {
-            return null;
-        }
-
-        if (!(value instanceof ListValue listValue)) {
-            throw new IllegalStateException("WRONGTYPE Operation against a key holding the wrong kind of value");
-        }
-
-        return listValue;
-    }
-
+    
     @Override
     public long lpush(String key, List<String> values) {
         Objects.requireNonNull(key, "Key cannot be null");
         Objects.requireNonNull(values, "Values cannot be null");
 
-        return storage.compute(key, (k, current) -> {
-            ListValue list;
+        synchronized (memoryLock) {
+            Entry currentEntry = storage.get(key);
 
-            if (current == null) {
-                list = new ListValue();
-            } else if (current instanceof ListValue existing) {
-                list = existing;
-            } else {
-                throw new IllegalStateException(
-                        "WRONGTYPE Operation against a key holding the wrong kind of value");
+            if (currentEntry != null && currentEntry.isExpired()) {
+                storage.remove(key, currentEntry);
+                evictionPolicy.remove(key);
+                currentEntry = null;
+            }
+
+            ListValue replacementList = new ListValue();
+            long expiration = 0L;
+
+            if (currentEntry != null) {
+                if (!(currentEntry.getValue() instanceof ListValue existing)) {
+                    throw new IllegalStateException(
+                            "WRONGTYPE Operation against a key holding the wrong kind of value"
+                    );
+                }
+
+                for (String item : existing.range(0, -1)) {
+                    replacementList.addLast(item);
+                }
+
+                expiration = currentEntry.getExpiresAtMillis();
             }
 
             for (String value : values) {
-                list.addFirst(value);
+                Objects.requireNonNull(value, "List value cannot be null");
+                replacementList.addFirst(value);
             }
 
-            return list;
-        }) instanceof ListValue list ? list.size() : 0;
+            Entry replacement = new Entry(replacementList, expiration);
+
+            ensureCapacity(key, replacement);
+
+            storage.put(key, replacement);
+            evictionPolicy.recordAccess(key);
+
+            return replacementList.size();
+        }
     }
 
     @Override
@@ -145,173 +253,259 @@ public class MemoryStore implements DataStore {
         Objects.requireNonNull(key, "Key cannot be null");
         Objects.requireNonNull(values, "Values cannot be null");
 
-        return storage.compute(key, (k, current) -> {
-            ListValue list;
+        synchronized (memoryLock) {
+            Entry currentEntry = storage.get(key);
 
-            if (current == null) {
-                list = new ListValue();
-            } else if (current instanceof ListValue existing) {
-                list = existing;
-            } else {
-                throw new IllegalStateException(
-                        "WRONGTYPE Operation against a key holding the wrong kind of value");
+            if (currentEntry != null && currentEntry.isExpired()) {
+                storage.remove(key, currentEntry);
+                evictionPolicy.remove(key);
+                currentEntry = null;
+            }
+
+            ListValue replacementList = new ListValue();
+            long expiration = 0L;
+
+            if (currentEntry != null) {
+                if (!(currentEntry.getValue() instanceof ListValue existing)) {
+                    throw new IllegalStateException(
+                            "WRONGTYPE Operation against a key holding the wrong kind of value"
+                    );
+                }
+
+                for (String item : existing.range(0, -1)) {
+                    replacementList.addLast(item);
+                }
+
+                expiration = currentEntry.getExpiresAtMillis();
             }
 
             for (String value : values) {
-                list.addLast(value);
+                Objects.requireNonNull(value, "List value cannot be null");
+                replacementList.addLast(value);
             }
 
-            return list;
-        }) instanceof ListValue list ? list.size() : 0;
+            Entry replacement = new Entry(replacementList, expiration);
+
+            ensureCapacity(key, replacement);
+
+            storage.put(key, replacement);
+            evictionPolicy.recordAccess(key);
+
+            return replacementList.size();
+        }
     }
 
+
+    
     @Override
     public String lpop(String key) {
         Objects.requireNonNull(key, "Key cannot be null");
 
-        AtomicReference<String> result = new AtomicReference<>();
+        synchronized (memoryLock) {
+            Entry entry = storage.get(key);
 
-        storage.computeIfPresent(key, (k, current) -> {
-            if (!(current instanceof ListValue list)) {
-                throw new IllegalStateException(
-                        "WRONGTYPE Operation against a key holding the wrong kind of value");
+            if (entry == null) {
+                return null;
             }
 
-            result.set(list.removeFirst());
+            if (entry.isExpired()) {
+                storage.remove(key, entry);
+                evictionPolicy.remove(key);
+                return null;
+            }
 
-            return list.size() == 0 ? null : list;
-        });
+            if (!(entry.getValue() instanceof ListValue list)) {
+                throw new IllegalStateException(
+                        "WRONGTYPE Operation against a key holding the wrong kind of value"
+                );
+            }
 
-        return result.get();
+            if (list.size() == 0) {
+                storage.remove(key, entry);
+                evictionPolicy.remove(key);
+                return null;
+            }
+
+            String result = list.removeFirst();
+
+            if (list.size() == 0) {
+                storage.remove(key, entry);
+                evictionPolicy.remove(key);
+            } else {
+                evictionPolicy.recordAccess(key);
+            }
+
+            return result;
+        }
     }
 
     @Override
     public String rpop(String key) {
         Objects.requireNonNull(key, "Key cannot be null");
 
-        AtomicReference<String> result = new AtomicReference<>();
+        synchronized (memoryLock) {
+            Entry entry = storage.get(key);
 
-        storage.computeIfPresent(key, (k, current) -> {
-            if (!(current instanceof ListValue list)) {
-                throw new IllegalStateException(
-                        "WRONGTYPE Operation against a key holding the wrong kind of value");
+            if (entry == null) {
+                return null;
             }
 
-            result.set(list.removeLast());
+            if (entry.isExpired()) {
+                storage.remove(key, entry);
+                evictionPolicy.remove(key);
+                return null;
+            }
 
-            return list.size() == 0 ? null : list;
-        });
+            if (!(entry.getValue() instanceof ListValue list)) {
+                throw new IllegalStateException(
+                        "WRONGTYPE Operation against a key holding the wrong kind of value"
+                );
+            }
 
-        return result.get();
+            if (list.size() == 0) {
+                storage.remove(key, entry);
+                evictionPolicy.remove(key);
+                return null;
+            }
+
+            String result = list.removeLast();
+
+            if (list.size() == 0) {
+                storage.remove(key, entry);
+                evictionPolicy.remove(key);
+            } else {
+                evictionPolicy.recordAccess(key);
+            }
+
+            return result;
+        }
     }
+
 
     @Override
     public List<String> lrange(String key, int start, int stop) {
         ListValue list = getExistingList(key);
-
         return list == null ? List.of() : list.range(start, stop);
     }
 
     @Override
     public long llen(String key) {
         ListValue list = getExistingList(key);
-
-        return list == null ? 0 : list.size();
+        return list == null ? 0L : list.size();
     }
 
-    private SetValue getOrCreateSet(String key) {
-    Value value = storage.compute(key, (k, current) -> {
-        if (current == null) {
-            return new SetValue();
-        }
+    private ListValue getExistingList(String key) {
+        Entry entry = getLiveEntry(key);
 
-        if (!(current instanceof SetValue)) {
-            throw new IllegalStateException(
-                    "WRONGTYPE Operation against a key holding the wrong kind of value");
-        }
-
-        return current;
-    });
-
-    return (SetValue) value;
-    }
-
-    private SetValue getExistingSet(String key) {
-        Value value = storage.get(key);
-
-        if (value == null) {
+        if (entry == null) {
             return null;
         }
 
-        if (!(value instanceof SetValue setValue)) {
+        if (!(entry.getValue() instanceof ListValue list)) {
             throw new IllegalStateException(
                     "WRONGTYPE Operation against a key holding the wrong kind of value");
         }
 
-        return setValue;
+        return list;
     }
 
+    
     @Override
     public long sadd(String key, List<String> members) {
         Objects.requireNonNull(key, "Key cannot be null");
         Objects.requireNonNull(members, "Members cannot be null");
 
-        AtomicReference<Long> added = new AtomicReference<>(0L);
+        synchronized (memoryLock) {
+            Entry currentEntry = storage.get(key);
 
-        storage.compute(key, (k, current) -> {
-            SetValue set;
-
-            if (current == null) {
-                set = new SetValue();
-            } else if (current instanceof SetValue existing) {
-                set = existing;
-            } else {
-                throw new IllegalStateException(
-                        "WRONGTYPE Operation against a key holding the wrong kind of value");
+            if (currentEntry != null && currentEntry.isExpired()) {
+                storage.remove(key, currentEntry);
+                evictionPolicy.remove(key);
+                currentEntry = null;
             }
 
-            long count = 0;
+            SetValue replacementSet = new SetValue();
+            long expiration = 0L;
+
+            if (currentEntry != null) {
+                if (!(currentEntry.getValue() instanceof SetValue existing)) {
+                    throw new IllegalStateException(
+                            "WRONGTYPE Operation against a key holding the wrong kind of value"
+                    );
+                }
+
+                for (String member : existing.members()) {
+                    replacementSet.add(member);
+                }
+
+                expiration = currentEntry.getExpiresAtMillis();
+            }
+
+            long added = 0L;
 
             for (String member : members) {
-                if (set.add(member)) {
-                    count++;
+                Objects.requireNonNull(member, "Set member cannot be null");
+
+                if (replacementSet.add(member)) {
+                    added++;
                 }
             }
 
-            added.set(count);
-            return set;
-        });
+            Entry replacement = new Entry(replacementSet, expiration);
 
-        return added.get();
+            ensureCapacity(key, replacement);
+
+            storage.put(key, replacement);
+            evictionPolicy.recordAccess(key);
+
+            return added;
+        }
     }
+
 
     @Override
     public long srem(String key, List<String> members) {
         Objects.requireNonNull(key, "Key cannot be null");
         Objects.requireNonNull(members, "Members cannot be null");
 
-        AtomicReference<Long> removed = new AtomicReference<>(0L);
+        synchronized (memoryLock) {
+            Entry entry = storage.get(key);
 
-        storage.computeIfPresent(key, (k, current) -> {
-            if (!(current instanceof SetValue set)) {
-                throw new IllegalStateException(
-                        "WRONGTYPE Operation against a key holding the wrong kind of value");
+            if (entry == null) {
+                return 0L;
             }
 
-            long count = 0;
+            if (entry.isExpired()) {
+                storage.remove(key, entry);
+                evictionPolicy.remove(key);
+                return 0L;
+            }
+
+            if (!(entry.getValue() instanceof SetValue set)) {
+                throw new IllegalStateException(
+                        "WRONGTYPE Operation against a key holding the wrong kind of value"
+                );
+            }
+
+            long removed = 0L;
 
             for (String member : members) {
                 if (set.remove(member)) {
-                    count++;
+                    removed++;
                 }
             }
 
-            removed.set(count);
-            return set.size() == 0 ? null : set;
-        });
+            if (set.size() == 0) {
+                storage.remove(key, entry);
+                evictionPolicy.remove(key);
+            } else if (removed > 0) {
+                evictionPolicy.recordAccess(key);
+            }
 
-        return removed.get();
+            return removed;
+        }
     }
+
     @Override
     public boolean sismember(String key, String member) {
         SetValue set = getExistingSet(key);
@@ -323,68 +517,69 @@ public class MemoryStore implements DataStore {
         SetValue set = getExistingSet(key);
         return set == null ? List.of() : List.copyOf(set.members());
     }
-    private HashValue getOrCreateHash(String key) {
-        Value value = storage.compute(key, (k, current) -> {
-            if (current == null) {
-                return new HashValue();
-            }
 
-            if (!(current instanceof HashValue)) {
-                throw new IllegalStateException(
-                        "WRONGTYPE Operation against a key holding the wrong kind of value");
-            }
+    private SetValue getExistingSet(String key) {
+        Entry entry = getLiveEntry(key);
 
-            return current;
-        });
-
-        return (HashValue) value;
-    }
-
-    private HashValue getExistingHash(String key) {
-        Value value = storage.get(key);
-
-        if (value == null) {
+        if (entry == null) {
             return null;
         }
 
-        if (!(value instanceof HashValue hashValue)) {
+        if (!(entry.getValue() instanceof SetValue set)) {
             throw new IllegalStateException(
                     "WRONGTYPE Operation against a key holding the wrong kind of value");
         }
 
-        return hashValue;
+        return set;
     }
+
+    
     @Override
     public long hset(String key, String field, String value) {
         Objects.requireNonNull(key, "Key cannot be null");
         Objects.requireNonNull(field, "Field cannot be null");
         Objects.requireNonNull(value, "Value cannot be null");
 
-        AtomicReference<Long> added = new AtomicReference<>(0L);
+        synchronized (memoryLock) {
+            Entry currentEntry = storage.get(key);
 
-        storage.compute(key, (k, current) -> {
-            HashValue hash;
-
-            if (current == null) {
-                hash = new HashValue();
-            } else if (current instanceof HashValue existing) {
-                hash = existing;
-            } else {
-                throw new IllegalStateException(
-                        "WRONGTYPE Operation against a key holding the wrong kind of value");
+            if (currentEntry != null && currentEntry.isExpired()) {
+                storage.remove(key, currentEntry);
+                evictionPolicy.remove(key);
+                currentEntry = null;
             }
 
-            added.set(hash.put(field, value) ? 1L : 0L);
-            return hash;
-        });
+            HashValue replacementHash = new HashValue();
+            long expiration = 0L;
 
-        return added.get();
+            if (currentEntry != null) {
+                if (!(currentEntry.getValue() instanceof HashValue existing)) {
+                    throw new IllegalStateException(
+                            "WRONGTYPE Operation against a key holding the wrong kind of value"
+                    );
+                }
+
+                existing.entries().forEach(replacementHash::put);
+                expiration = currentEntry.getExpiresAtMillis();
+            }
+
+            boolean added = replacementHash.put(field, value);
+
+            Entry replacement = new Entry(replacementHash, expiration);
+
+            ensureCapacity(key, replacement);
+
+            storage.put(key, replacement);
+            evictionPolicy.recordAccess(key);
+
+            return added ? 1L : 0L;
+        }
     }
+
 
     @Override
     public String hget(String key, String field) {
         HashValue hash = getExistingHash(key);
-
         return hash == null ? null : hash.get(field);
     }
 
@@ -393,28 +588,461 @@ public class MemoryStore implements DataStore {
         Objects.requireNonNull(key, "Key cannot be null");
         Objects.requireNonNull(field, "Field cannot be null");
 
-        final long[] removed = {0};
+        synchronized (memoryLock) {
+            Entry entry = storage.get(key);
 
-        storage.computeIfPresent(key, (k, current) -> {
-            if (!(current instanceof HashValue hash)) {
+            if (entry == null) {
+                return 0L;
+            }
+
+            if (entry.isExpired()) {
+                storage.remove(key, entry);
+                evictionPolicy.remove(key);
+                return 0L;
+            }
+
+            if (!(entry.getValue() instanceof HashValue hash)) {
                 throw new IllegalStateException(
-                        "WRONGTYPE Operation against a key holding the wrong kind of value");
+                        "WRONGTYPE Operation against a key holding the wrong kind of value"
+                );
             }
 
-            if (hash.remove(field)) {
-                removed[0] = 1;
+            boolean removed = hash.remove(field);
+
+            if (hash.size() == 0) {
+                storage.remove(key, entry);
+                evictionPolicy.remove(key);
+            } else if (removed) {
+                evictionPolicy.recordAccess(key);
             }
 
-            return hash.size() == 0 ? null : hash;
-        });
-
-        return removed[0];
+            return removed ? 1L : 0L;
+        }
     }
 
     @Override
     public Map<String, String> hgetall(String key) {
         HashValue hash = getExistingHash(key);
-
         return hash == null ? Map.of() : hash.entries();
     }
+
+    private HashValue getExistingHash(String key) {
+        Entry entry = getLiveEntry(key);
+
+        if (entry == null) {
+            return null;
+        }
+
+        if (!(entry.getValue() instanceof HashValue hash)) {
+            throw new IllegalStateException(
+                    "WRONGTYPE Operation against a key holding the wrong kind of value");
+        }
+
+        return hash;
+    }
+    @Override
+    public long expire(String key, long seconds) {
+        Objects.requireNonNull(key, "Key cannot be null");
+
+        long expirationTime = Math.addExact(
+                System.currentTimeMillis(),
+                Math.multiplyExact(seconds, 1000L)
+        );
+
+        synchronized (memoryLock) {
+            Entry entry = storage.get(key);
+
+            if (entry == null) {
+                return 0L;
+            }
+
+            if (entry.isExpired()) {
+                storage.remove(key, entry);
+                evictionPolicy.remove(key);
+                return 0L;
+            }
+
+            storage.put(key, entry.withExpiration(expirationTime));
+
+            return 1L;
+        }
+    }
+    @Override
+    public long ttl(String key) {
+        Entry entry = getLiveEntry(key);
+
+        if (entry == null) {
+            return -2L;
+        }
+
+        if (!entry.hasExpiration()) {
+            return -1L;
+        }
+
+        long remainingMillis =
+                entry.getExpiresAtMillis() - System.currentTimeMillis();
+
+        return Math.max(0L, remainingMillis / 1000L);
+    }
+    
+    public int purgeExpiredEntries() {
+        synchronized (memoryLock) {
+            return purgeExpiredEntriesLocked();
+        }
+    }
+
+    boolean removeIfUnchangedAndExpired(
+            String key,
+            Entry expectedEntry
+    ) {
+        Objects.requireNonNull(key, "Key cannot be null");
+        Objects.requireNonNull(expectedEntry, "Expected entry cannot be null");
+
+        synchronized (memoryLock) {
+            if (!expectedEntry.isExpired()) {
+                return false;
+            }
+
+            Entry currentEntry = storage.get(key);
+
+            if (currentEntry != expectedEntry || !currentEntry.isExpired()) {
+                return false;
+            }
+
+            if (storage.remove(key, expectedEntry)) {
+                evictionPolicy.remove(key);
+                return true;
+            }
+
+            return false;
+        }
+    }
+
+    private Entry getLiveEntry(String key) {
+        Objects.requireNonNull(key, "Key cannot be null");
+
+        synchronized (memoryLock) {
+            Entry entry = storage.get(key);
+
+            if (entry == null) {
+                return null;
+            }
+
+            if (entry.isExpired()) {
+                storage.remove(key, entry);
+                evictionPolicy.remove(key);
+                return null;
+            }
+
+            return entry;
+        }
+    }
+    public long getTotalKeyCount() {
+        long count = 0;
+
+        for (String key : storage.keySet()) {
+            if (getLiveEntry(key) != null) {
+                count++;
+            }
+        }
+
+        return count;
+    }
+    public long getEstimatedMemoryUsageBytes() {
+        long total = 0;
+
+        for (Map.Entry<String, Entry> item : storage.entrySet()) {
+            Entry entry = getLiveEntry(item.getKey());
+
+            if (entry != null) {
+                long keyBytes = item.getKey()
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+
+                long valueBytes = entry.getValue().estimatedMemoryBytes();
+
+                total = Math.addExact(total, keyBytes);
+                total = Math.addExact(total, valueBytes);
+            }
+        }
+
+        return total;
+    }
+
+public List<KeyInfo> getKeySnapshot() {
+    List<KeyInfo> snapshot = new ArrayList<>();
+
+    for (String key : storage.keySet()) {
+        Entry entry = getLiveEntry(key);
+
+        if (entry == null) {
+            continue;
+        }
+
+        Value value = entry.getValue();
+
+        String type;
+        Object displayValue;
+
+        if (value instanceof StringValue stringValue) {
+            type = "STRING";
+            displayValue = stringValue.getValue();
+
+        } else if (value instanceof ListValue listValue) {
+            type = "LIST";
+            displayValue = listValue.range(0, -1);
+
+        } else if (value instanceof SetValue setValue) {
+            type = "SET";
+            displayValue = setValue.members();
+
+        } else if (value instanceof HashValue hashValue) {
+            type = "HASH";
+            displayValue = hashValue.entries();
+
+        } else {
+            type = "UNKNOWN";
+            displayValue = null;
+        }
+
+        long ttl = ttl(key);
+
+        snapshot.add(new KeyInfo(
+                key,
+                type,
+                displayValue,
+                ttl
+        ));
+    }
+
+    snapshot.sort(Comparator.comparing(KeyInfo::key));
+
+    return List.copyOf(snapshot);
+}
+
+public String getLeastRecentlyUsedKey() {
+    return evictionPolicy.getLeastRecentlyUsedKey()
+            .orElse(null);
+}
+
+public int getTrackedKeyCount() {
+    return evictionPolicy.size();
+}
+
+public long getEvictedKeyCount() {
+    return evictedKeyCount.get();
+}
+
+private long getEntryMemoryBytes(String key, Entry entry) {
+    long keyBytes = key.getBytes(
+            java.nio.charset.StandardCharsets.UTF_8
+    ).length;
+
+    return Math.addExact(
+            keyBytes,
+            entry.getValue().estimatedMemoryBytes()
+    );
+}
+
+    /**
+     * Calculates memory usage without modifying LRU access order.
+     * Caller must hold memoryLock.
+     */
+    private long calculateCurrentMemoryUsage() {
+        long total = 0L;
+
+        for (Map.Entry<String, Entry> item : storage.entrySet()) {
+            Entry entry = item.getValue();
+
+            if (!entry.isExpired()) {
+                total = Math.addExact(
+                        total,
+                        getEntryMemoryBytes(item.getKey(), entry)
+                );
+            }
+        }
+
+        return total;
+    }
+
+    /**
+     * Removes expired entries and their LRU tracking.
+     * Caller must hold memoryLock.
+     */
+    private int purgeExpiredEntriesLocked() {
+        int removedCount = 0;
+
+        for (Map.Entry<String, Entry> item : storage.entrySet()) {
+            String key = item.getKey();
+            Entry expected = item.getValue();
+
+            if (!expected.isExpired()) {
+                continue;
+            }
+
+            Entry current = storage.get(key);
+
+            if (current == expected && current.isExpired()) {
+                if (storage.remove(key, expected)) {
+                    evictionPolicy.remove(key);
+                    removedCount++;
+                }
+            }
+        }
+
+        return removedCount;
+    }
+    
+/**
+ * Ensures that a replacement entry fits within the configured limit.
+ *
+ * Must be called while holding memoryLock.
+ */
+private void ensureCapacity(String protectedKey, Entry replacement) {
+
+    if (!Thread.holdsLock(memoryLock)) {
+        throw new IllegalStateException(
+                "Capacity management requires memoryLock"
+        );
+    }
+
+    Objects.requireNonNull(protectedKey, "Key cannot be null");
+    Objects.requireNonNull(replacement, "Replacement cannot be null");
+
+    long maxMemory = memoryConfig.getMaxMemoryBytes();
+
+    // Remove expired entries before calculating memory usage.
+    purgeExpiredEntriesLocked();
+
+    long replacementBytes =
+            getEntryMemoryBytes(protectedKey, replacement);
+
+    // A single entry must fit independently.
+    if (replacementBytes > maxMemory) {
+        throw new IllegalStateException(
+                "Entry exceeds maximum memory limit"
+        );
+    }
+
+    long currentUsage = calculateCurrentMemoryUsage();
+
+    Entry existingEntry = storage.get(protectedKey);
+
+    long oldBytes = existingEntry == null
+            ? 0L
+            : getEntryMemoryBytes(protectedKey, existingEntry);
+
+    // Calculate projected memory after replacing the target key.
+    long projectedUsage = Math.addExact(
+            Math.subtractExact(currentUsage, oldBytes),
+            replacementBytes
+    );
+
+    if (projectedUsage <= maxMemory) {
+        return;
+    }
+
+    /*
+     * Phase 1: Preflight.
+     * Determine whether enough memory can be reclaimed
+     * before actually removing any existing keys.
+     */
+    List<String> candidates =
+            evictionPolicy.getKeysInAccessOrderExcluding(protectedKey);
+
+    long reclaimableBytes = 0L;
+
+    for (String candidate : candidates) {
+
+        Entry candidateEntry = storage.get(candidate);
+
+        // Clean up stale tracking information.
+        if (candidateEntry == null) {
+            evictionPolicy.remove(candidate);
+            continue;
+        }
+
+        // Expired entries should already have been purged.
+        if (candidateEntry.isExpired()) {
+            if (storage.remove(candidate, candidateEntry)) {
+                evictionPolicy.remove(candidate);
+            }
+            continue;
+        }
+
+        reclaimableBytes = Math.addExact(
+                reclaimableBytes,
+                getEntryMemoryBytes(candidate, candidateEntry)
+        );
+
+        if (Math.subtractExact(
+                projectedUsage,
+                reclaimableBytes
+        ) <= maxMemory) {
+            break;
+        }
+    }
+
+    // Do not partially evict if sufficient capacity is unavailable.
+    if (Math.subtractExact(
+            projectedUsage,
+            reclaimableBytes
+    ) > maxMemory) {
+        throw new IllegalStateException(
+                "Unable to free enough memory"
+        );
+    }
+
+    /*
+     * Phase 2: Eviction.
+     * Preflight confirmed sufficient capacity.
+     * Remove candidates in LRU order.
+     */
+    for (String candidate : candidates) {
+
+        if (projectedUsage <= maxMemory) {
+            break;
+        }
+
+        Entry candidateEntry = storage.get(candidate);
+
+        if (candidateEntry == null) {
+            evictionPolicy.remove(candidate);
+            continue;
+        }
+
+        if (candidateEntry.isExpired()) {
+            if (storage.remove(candidate, candidateEntry)) {
+                evictionPolicy.remove(candidate);
+
+                projectedUsage = Math.subtractExact(
+                        projectedUsage,
+                        getEntryMemoryBytes(candidate, candidateEntry)
+                );
+            }
+            continue;
+        }
+
+        long candidateBytes =
+                getEntryMemoryBytes(candidate, candidateEntry);
+
+        if (storage.remove(candidate, candidateEntry)) {
+            evictionPolicy.remove(candidate);
+            evictedKeyCount.incrementAndGet();
+
+            projectedUsage = Math.subtractExact(
+                    projectedUsage,
+                    candidateBytes
+            );
+        }
+    }
+
+    // Defensive invariant check.
+    if (projectedUsage > maxMemory) {
+        throw new IllegalStateException(
+                "Memory limit could not be satisfied"
+        );
+    }
+}
+
+
 }

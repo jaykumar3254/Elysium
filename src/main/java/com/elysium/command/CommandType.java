@@ -6,6 +6,8 @@ public enum CommandType {
     GET(1),
     DEL(1),
     EXISTS(1),
+    EXPIRE(2),
+    TTL(1),
     INCR(1),
     DECR(1),
 
@@ -24,7 +26,9 @@ public enum CommandType {
     HSET(3),
     HGET(2),
     HDEL(2),
-    HGETALL(1);
+    HGETALL(1),
+
+    INFO(0);
 
     private final int expectedArgumentCount;
 
