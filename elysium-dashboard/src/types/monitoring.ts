@@ -10,6 +10,7 @@ export interface CommandStatistics {
 
 export interface MonitoringInfo {
   keys: number;
+  evicted_keys: number;
   used_memory_bytes: number;
   max_memory_bytes: number;
   memory_usage_percent: number;

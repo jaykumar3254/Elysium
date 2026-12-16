@@ -2,6 +2,7 @@
 package com.elysium.monitor;
 
 import com.elysium.command.CommandExecutor;
+import com.elysium.config.MemoryConfig;
 import com.elysium.storage.MemoryStore;
 
 import org.junit.jupiter.api.Test;
@@ -58,6 +59,7 @@ class MonitoringServerTest {
 
             assertTrue(connection.getContentType()
                     .contains("application/json"));
+                    assertTrue(response.contains("\"evicted_keys\": 0"));
 
             connection.disconnect();
         }
@@ -145,6 +147,48 @@ void shouldReturnJsonMonitoringInformation() throws Exception {
 
         assertTrue(connection.getContentType()
                 .contains("application/json"));
+
+        connection.disconnect();
+    }
+}
+
+@Test
+void shouldExposeEvictedKeyCountInMonitoringResponse() throws Exception {
+    MemoryStore store = new MemoryStore(new MemoryConfig(8));
+
+    store.set("A", "one");
+    store.set("B", "two");
+
+    // Refresh A, making B the least recently used key.
+    store.get("A");
+
+    // This insertion requires eviction of B.
+    store.set("C", "new");
+
+    assertEquals(1L, store.getEvictedKeyCount());
+
+    CommandExecutor executor = new CommandExecutor(store);
+
+    try (MonitoringServer server =
+                 new MonitoringServer(0, executor)) {
+
+        server.start();
+
+        URI uri = URI.create(
+                "http://localhost:" + server.getPort()
+                        + "/monitor/info");
+
+        HttpURLConnection connection =
+                (HttpURLConnection) uri.toURL().openConnection();
+
+        connection.setRequestMethod("GET");
+
+        assertEquals(200, connection.getResponseCode());
+
+        String response = new String(
+                connection.getInputStream().readAllBytes());
+
+        assertTrue(response.contains("\"evicted_keys\": 1"));
 
         connection.disconnect();
     }

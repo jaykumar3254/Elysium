@@ -143,6 +143,7 @@ public final class MonitoringServer implements AutoCloseable {
         long totalKeys = 0;
         long usedMemoryBytes = 0;
         long maxMemoryBytes = 0;
+        long evictedKeys = 0;
 
         if (executor.getDataStore() instanceof MemoryStore memoryStore) {
             totalKeys = memoryStore.getTotalKeyCount();
@@ -151,6 +152,8 @@ public final class MonitoringServer implements AutoCloseable {
                     memoryStore.getEstimatedMemoryUsageBytes();
 
             maxMemoryBytes = memoryStore.getMaxMemoryBytes();
+
+            evictedKeys = memoryStore.getEvictedKeyCount();
         }
 
         double memoryUsagePercent = maxMemoryBytes > 0
@@ -166,6 +169,7 @@ public final class MonitoringServer implements AutoCloseable {
                 """
                 {
                 "keys": %d,
+                "evicted_keys": %d,
                 "used_memory_bytes": %d,
                 "max_memory_bytes": %d,
                 "memory_usage_percent": %.2f,
@@ -182,6 +186,7 @@ public final class MonitoringServer implements AutoCloseable {
                 }
                 """,
                 totalKeys,
+                evictedKeys,
                 usedMemoryBytes,
                 maxMemoryBytes,
                 memoryUsagePercent,

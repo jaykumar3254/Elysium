@@ -828,4 +828,46 @@ void shouldRejectEntryLargerThanMaximumMemory() {
     assertEquals(0L, limitedStore.getEvictedKeyCount());
 }
 
+
+
+@Test
+void failedWriteShouldNotPartiallyEvictExistingKeys() {
+    MemoryStore limitedStore =
+            new MemoryStore(new MemoryConfig(12));
+
+    limitedStore.set("A", "one"); // 4 bytes
+    limitedStore.set("B", "two"); // 4 bytes
+
+    // Entry size = 13 bytes: key (1) + value (12).
+    // It exceeds the configured limit of 12 bytes.
+    assertThrows(
+            IllegalStateException.class,
+            () -> limitedStore.set("C", "123456789012")
+    );
+
+    assertEquals("one", limitedStore.get("A"));
+    assertEquals("two", limitedStore.get("B"));
+    assertFalse(limitedStore.exists("C"));
+
+    assertEquals(0L, limitedStore.getEvictedKeyCount());
+    assertEquals(2, limitedStore.getTotalKeyCount());
+}
+
+
+@Test
+void normalDeleteShouldNotIncrementEvictionCount() {
+    MemoryStore limitedStore =
+            new MemoryStore(new MemoryConfig(8));
+
+    limitedStore.set("A", "one");
+    limitedStore.set("B", "two");
+
+    limitedStore.delete("A");
+
+    assertFalse(limitedStore.exists("A"));
+    assertTrue(limitedStore.exists("B"));
+    assertEquals(0L, limitedStore.getEvictedKeyCount());
+}
+
+
 }
