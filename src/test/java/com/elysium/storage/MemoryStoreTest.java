@@ -664,4 +664,97 @@ void estimatedMemoryUsageShouldExcludeExpiredKeys() {
     assertEquals(expected, store.getEstimatedMemoryUsageBytes());
 }
 
+
+@Test
+void setShouldTrackNewKeysInAccessOrder() {
+    store.set("A", "one");
+    store.set("B", "two");
+
+    assertEquals("A", store.getLeastRecentlyUsedKey());
+    assertEquals(2, store.getTrackedKeyCount());
+}
+
+@Test
+void setShouldMoveOverwrittenKeyToMostRecentlyUsedPosition() {
+    store.set("A", "one");
+    store.set("B", "two");
+
+    store.set("A", "updated");
+
+    assertEquals("B", store.getLeastRecentlyUsedKey());
+    assertEquals(2, store.getTrackedKeyCount());
+}
+
+@Test
+void successfulGetShouldMoveKeyToMostRecentlyUsedPosition() {
+    store.set("A", "one");
+    store.set("B", "two");
+
+    store.get("A");
+
+    assertEquals("B", store.getLeastRecentlyUsedKey());
+}
+
+@Test
+void missingGetShouldNotChangeAccessOrder() {
+    store.set("A", "one");
+    store.set("B", "two");
+
+    assertNull(store.get("missing"));
+
+    assertEquals("A", store.getLeastRecentlyUsedKey());
+}
+
+@Test
+void deleteShouldRemoveKeyFromAccessTracking() {
+    store.set("A", "one");
+    store.set("B", "two");
+
+    store.delete("A");
+
+    assertEquals("B", store.getLeastRecentlyUsedKey());
+    assertEquals(1, store.getTrackedKeyCount());
+}
+
+@Test
+void getShouldRemoveExpiredKeyFromAccessTracking() {
+    store.set("A", "one");
+    store.set("B", "two");
+    store.expire("A", 0);
+
+    assertNull(store.get("A"));
+
+    assertEquals("B", store.getLeastRecentlyUsedKey());
+    assertEquals(1, store.getTrackedKeyCount());
+}
+
+@Test
+void purgeExpiredEntriesShouldRemoveExpiredKeysFromAccessTracking() {
+    store.set("A", "one");
+    store.set("B", "two");
+    store.expire("A", 0);
+
+    assertEquals(1, store.purgeExpiredEntries());
+
+    assertEquals("B", store.getLeastRecentlyUsedKey());
+    assertEquals(1, store.getTrackedKeyCount());
+}
+
+@Test
+void monitoringOperationsShouldNotChangeAccessOrder() {
+    store.set("A", "one");
+    store.set("B", "two");
+
+    store.get("A");
+    assertEquals("B", store.getLeastRecentlyUsedKey());
+
+    store.getTotalKeyCount();
+    store.getEstimatedMemoryUsageBytes();
+    store.getKeySnapshot();
+
+    assertEquals("B", store.getLeastRecentlyUsedKey());
+    assertEquals(2, store.getTrackedKeyCount());
+}
+
+
 }

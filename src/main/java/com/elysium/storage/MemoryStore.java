@@ -26,6 +26,9 @@ public class MemoryStore implements DataStore {
 
     private final MemoryConfig memoryConfig;
 
+    private final LRUEvictionPolicy evictionPolicy =
+        new LRUEvictionPolicy();
+
     private final ConcurrentMap<String, Entry> storage =
         new ConcurrentHashMap<>();
 
@@ -49,31 +52,50 @@ public class MemoryStore implements DataStore {
 
     @Override
     public void set(String key, String value) {
-        storage.put(
-                Objects.requireNonNull(key, "Key cannot be null"),
-                new Entry(new StringValue(value))
-        );
+        Objects.requireNonNull(key, "Key cannot be null");
+
+        storage.compute(key, (k, currentEntry) -> {
+            Entry updatedEntry = new Entry(new StringValue(value));
+            evictionPolicy.recordAccess(k);
+            return updatedEntry;
+        });
     }
 
     @Override
     public String get(String key) {
-        Entry entry = getLiveEntry(key);
+        Objects.requireNonNull(key, "Key cannot be null");
 
-        if (entry == null) {
-            return null;
-        }
+        AtomicReference<String> result = new AtomicReference<>();
 
-        if (!(entry.getValue() instanceof StringValue stringValue)) {
-            throw new IllegalStateException(
-                    "WRONGTYPE Operation against a key holding the wrong kind of value");
-        }
+        storage.computeIfPresent(key, (k, entry) -> {
+            if (entry.isExpired()) {
+                evictionPolicy.remove(k);
+                return null;
+            }
 
-        return stringValue.getValue();
+            if (!(entry.getValue() instanceof StringValue stringValue)) {
+                throw new IllegalStateException(
+                        "WRONGTYPE Operation against a key holding the wrong kind of value"
+                );
+            }
+
+            result.set(stringValue.getValue());
+            evictionPolicy.recordAccess(k);
+
+            return entry;
+        });
+
+        return result.get();
     }
 
     @Override
     public void delete(String key) {
-        storage.remove(key);
+        Objects.requireNonNull(key, "Key cannot be null");
+
+        storage.compute(key, (k, entry) -> {
+            evictionPolicy.remove(k);
+            return null;
+        });
     }
 
     @Override
@@ -541,17 +563,31 @@ public class MemoryStore implements DataStore {
     }
 
     boolean removeIfUnchangedAndExpired(String key, Entry expectedEntry) {
-        return expectedEntry.isExpired()
-                && storage.remove(key, expectedEntry);
-    }
+        if (!expectedEntry.isExpired()) {
+            return false;
+        }
 
+        return storage.computeIfPresent(key, (k, currentEntry) -> {
+            if (currentEntry != expectedEntry || !currentEntry.isExpired()) {
+                return currentEntry;
+            }
+
+            evictionPolicy.remove(k);
+            return null;
+        }) == null;
+    }
 
     private Entry getLiveEntry(String key) {
         Objects.requireNonNull(key, "Key cannot be null");
 
-        return storage.computeIfPresent(key, (k, entry) ->
-                entry.isExpired() ? null : entry
-        );
+        return storage.computeIfPresent(key, (k, entry) -> {
+            if (entry.isExpired()) {
+                evictionPolicy.remove(k);
+                return null;
+            }
+
+            return entry;
+        });
     }
     public long getTotalKeyCount() {
         long count = 0;
@@ -633,6 +669,15 @@ public List<KeyInfo> getKeySnapshot() {
     snapshot.sort(Comparator.comparing(KeyInfo::key));
 
     return List.copyOf(snapshot);
+}
+
+public String getLeastRecentlyUsedKey() {
+    return evictionPolicy.getLeastRecentlyUsedKey()
+            .orElse(null);
+}
+
+public int getTrackedKeyCount() {
+    return evictionPolicy.size();
 }
 
 }
