@@ -102,23 +102,21 @@ function App() {
     0
   );
 
+
   const memoryPercent =
-    monitoringInfo?.memory_usage_percent ?? 0;
+  monitoringInfo?.memory_usage_percent ?? 0;
 
   const memoryStatus =
-    memoryPercent >= 90
-      ? "critical"
-      : memoryPercent >= 75
-        ? "warning"
-        : "normal";
+    monitoringInfo?.memory_status ?? "unavailable";
 
   const memoryStatusLabel =
     memoryStatus === "critical"
       ? "Critical usage"
       : memoryStatus === "warning"
         ? "High usage"
-        : "Normal usage";
-
+        : memoryStatus === "normal"
+          ? "Normal usage"
+          : "Unavailable";
   const connectionStatus = loading
     ? "Connecting..."
     : error
@@ -152,7 +150,10 @@ function App() {
           <p>Total Keys</p>
           <h2>{monitoringInfo?.keys ?? "--"}</h2>
         </article>
-
+        <article className="metric-card">
+          <p>Evicted Keys</p>
+          <h2>{monitoringInfo?.evicted_keys ?? "--"}</h2>
+        </article>
         <article className="metric-card">
           <p>Memory Usage</p>
           <h2>
@@ -236,7 +237,9 @@ function App() {
         </div>
 
         <p className="memory-note">
-          Monitoring threshold only. Writes are not restricted.
+          Memory limits are enforced. Least-recently-used keys may be evicted
+          when additional capacity is required; writes are rejected if sufficient
+          capacity cannot be reclaimed.
         </p>
       </section>
 

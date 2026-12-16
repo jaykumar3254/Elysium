@@ -16,24 +16,6 @@ import java.util.Objects;
 public final class MonitoringServer implements AutoCloseable {
 
     private static final String MONITOR_PATH = "/monitor/info";
-
-    private static final long DEFAULT_MAX_MEMORY_BYTES =
-        512L * 1024 * 1024;
-
-    private static final long MAX_MEMORY_BYTES =
-            Long.getLong(
-                    "elysium.max-memory-bytes",
-                    DEFAULT_MAX_MEMORY_BYTES
-            );
-
-    static {
-        if (MAX_MEMORY_BYTES <= 0) {
-            throw new IllegalArgumentException(
-                    "Maximum memory must be greater than zero"
-            );
-        }
-    }
-
     private final HttpServer httpServer;
     private final CommandExecutor executor;
 
@@ -155,29 +137,43 @@ public final class MonitoringServer implements AutoCloseable {
     }
     private String buildMonitoringResponse() {
 
-        MemoryMetrics metrics = executor.getMetrics();
+        String memoryStatus = "unavailable";
 
+        MemoryMetrics metrics = executor.getMetrics();
         long totalKeys = 0;
         long usedMemoryBytes = 0;
+        long maxMemoryBytes = 0;
+        long evictedKeys = 0;
 
         if (executor.getDataStore() instanceof MemoryStore memoryStore) {
             totalKeys = memoryStore.getTotalKeyCount();
-
+            
             usedMemoryBytes =
                     memoryStore.getEstimatedMemoryUsageBytes();
+
+            maxMemoryBytes = memoryStore.getMaxMemoryBytes();
+
+            evictedKeys = memoryStore.getEvictedKeyCount();
         }
 
-        double memoryUsagePercent =
-                (usedMemoryBytes * 100.0) / MAX_MEMORY_BYTES;
+        double memoryUsagePercent = maxMemoryBytes > 0
+            ? (usedMemoryBytes * 100.0) / maxMemoryBytes
+            : 0.0;
+
+        if (executor.getDataStore() instanceof MemoryStore memoryStore) {
+            memoryStatus = memoryStore.getMemoryStatus(memoryUsagePercent);
+        }
 
         return String.format(
                 java.util.Locale.ROOT,
                 """
                 {
                 "keys": %d,
+                "evicted_keys": %d,
                 "used_memory_bytes": %d,
                 "max_memory_bytes": %d,
                 "memory_usage_percent": %.2f,
+                "memory_status": "%s",
                 "active_connections": %d,
                 "commands": {
                     "get": %d,
@@ -190,9 +186,11 @@ public final class MonitoringServer implements AutoCloseable {
                 }
                 """,
                 totalKeys,
+                evictedKeys,
                 usedMemoryBytes,
-                MAX_MEMORY_BYTES,
+                maxMemoryBytes,
                 memoryUsagePercent,
+                memoryStatus,
                 metrics.getActiveConnections(),
                 metrics.getGetCount(),
                 metrics.getSetCount(),
