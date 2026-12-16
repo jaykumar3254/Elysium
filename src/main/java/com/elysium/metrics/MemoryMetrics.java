@@ -7,8 +7,8 @@ import java.util.concurrent.atomic.LongAdder;
 public final class MemoryMetrics {
 
     // Memory statistics
-    private final AtomicLong totalKeys = new AtomicLong(0);
-    private final AtomicLong usedMemoryBytes = new AtomicLong(0);
+    // private final AtomicLong totalKeys = new AtomicLong(0);
+    // private final AtomicLong usedMemoryBytes = new AtomicLong(0);
 
     // Command counters
     private final LongAdder getCount = new LongAdder();

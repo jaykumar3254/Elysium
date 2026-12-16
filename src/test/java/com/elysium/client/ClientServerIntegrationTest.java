@@ -248,7 +248,7 @@ void shouldHandleTenSimultaneousClients() throws Exception {
 
         for (int i = 0; i < numberOfClients; i++) {
 
-            final int clientId = i;
+            //final int clientId = i;
 
             Future<String> result = clientPool.submit(() -> {
 
