@@ -1,6 +1,7 @@
 package com.elysium.storage;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -45,6 +46,19 @@ public final class LRUEvictionPolicy {
                 : Optional.of(accessOrder.keySet().iterator().next());
     }
 
+
+    /**
+     * Returns the least recently used key, excluding the protected key.
+     */
+    public synchronized Optional<String> getLeastRecentlyUsedKeyExcluding(
+            String protectedKey
+    ) {
+        return accessOrder.keySet().stream()
+                .filter(key -> !key.equals(protectedKey))
+                .findFirst();
+    }
+
+
     /**
      * Returns the number of tracked keys.
      */
@@ -65,4 +79,13 @@ public final class LRUEvictionPolicy {
     public synchronized void clear() {
         accessOrder.clear();
     }
+
+    public synchronized List<String> getKeysInAccessOrderExcluding(
+                String protectedKey
+        ) {
+            return accessOrder.keySet().stream()
+                    .filter(key -> !key.equals(protectedKey))
+                    .toList();
+        }
+
 }

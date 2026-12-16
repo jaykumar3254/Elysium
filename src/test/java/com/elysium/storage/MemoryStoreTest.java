@@ -756,5 +756,76 @@ void monitoringOperationsShouldNotChangeAccessOrder() {
     assertEquals(2, store.getTrackedKeyCount());
 }
 
+@Test
+void shouldEvictLeastRecentlyUsedKeyWhenCapacityExceeded() {
+    MemoryStore limitedStore =
+            new MemoryStore(new MemoryConfig(8));
+
+    limitedStore.set("A", "one"); // 4 bytes
+    limitedStore.set("B", "two"); // 4 bytes
+
+    limitedStore.get("A"); // A becomes most recently used
+
+    limitedStore.set("C", "new"); // Must evict B
+
+    assertEquals("one", limitedStore.get("A"));
+    assertNull(limitedStore.get("B"));
+    assertEquals("new", limitedStore.get("C"));
+
+    assertEquals(1L, limitedStore.getEvictedKeyCount());
+    assertEquals(2, limitedStore.getTrackedKeyCount());
+}
+
+@Test
+void shouldProtectUpdatedKeyDuringEviction() {
+    MemoryStore limitedStore =
+            new MemoryStore(new MemoryConfig(8));
+
+    limitedStore.set("A", "one");
+    limitedStore.set("B", "two");
+
+    limitedStore.set("A", "123456");
+
+    assertEquals("123456", limitedStore.get("A"));
+    assertNull(limitedStore.get("B"));
+
+    assertEquals(1L, limitedStore.getEvictedKeyCount());
+}
+
+@Test
+void expiredKeyRemovalShouldNotIncrementEvictionCount() {
+    MemoryStore limitedStore =
+            new MemoryStore(new MemoryConfig(8));
+
+    limitedStore.set("A", "one");
+    limitedStore.set("B", "two");
+
+    limitedStore.expire("A", 0);
+
+    limitedStore.set("C", "new");
+
+    assertFalse(limitedStore.exists("A"));
+    assertTrue(limitedStore.exists("B"));
+    assertTrue(limitedStore.exists("C"));
+
+    assertEquals(0L, limitedStore.getEvictedKeyCount());
+}
+
+@Test
+void shouldRejectEntryLargerThanMaximumMemory() {
+    MemoryStore limitedStore =
+            new MemoryStore(new MemoryConfig(8));
+
+    limitedStore.set("A", "one");
+
+    assertThrows(
+            IllegalStateException.class,
+            () -> limitedStore.set("B", "12345678")
+    );
+
+    assertEquals("one", limitedStore.get("A"));
+    assertFalse(limitedStore.exists("B"));
+    assertEquals(0L, limitedStore.getEvictedKeyCount());
+}
 
 }
