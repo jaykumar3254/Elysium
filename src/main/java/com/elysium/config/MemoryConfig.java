@@ -1,9 +1,13 @@
+
 package com.elysium.config;
 
 public final class MemoryConfig {
 
     public static final long DEFAULT_MAX_MEMORY_BYTES =
             512L * 1024 * 1024;
+
+    public static final double MEMORY_WARNING_THRESHOLD = 75.0;
+    public static final double MEMORY_CRITICAL_THRESHOLD = 90.0;
 
     private final long maxMemoryBytes;
 
@@ -28,5 +32,17 @@ public final class MemoryConfig {
 
     public long getMaxMemoryBytes() {
         return maxMemoryBytes;
+    }
+
+    public String getMemoryStatus(double usagePercent) {
+        if (usagePercent >= MEMORY_CRITICAL_THRESHOLD) {
+            return "critical";
+        }
+
+        if (usagePercent >= MEMORY_WARNING_THRESHOLD) {
+            return "warning";
+        }
+
+        return "normal";
     }
 }

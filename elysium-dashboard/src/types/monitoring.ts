@@ -13,6 +13,7 @@ export interface MonitoringInfo {
   used_memory_bytes: number;
   max_memory_bytes: number;
   memory_usage_percent: number;
+  memory_status: "normal" | "warning" | "critical" | "unavailable";
   active_connections: number;
   commands: CommandStatistics;
 }

@@ -102,23 +102,21 @@ function App() {
     0
   );
 
+
   const memoryPercent =
-    monitoringInfo?.memory_usage_percent ?? 0;
+  monitoringInfo?.memory_usage_percent ?? 0;
 
   const memoryStatus =
-    memoryPercent >= 90
-      ? "critical"
-      : memoryPercent >= 75
-        ? "warning"
-        : "normal";
+    monitoringInfo?.memory_status ?? "unavailable";
 
   const memoryStatusLabel =
     memoryStatus === "critical"
       ? "Critical usage"
       : memoryStatus === "warning"
         ? "High usage"
-        : "Normal usage";
-
+        : memoryStatus === "normal"
+          ? "Normal usage"
+          : "Unavailable";
   const connectionStatus = loading
     ? "Connecting..."
     : error

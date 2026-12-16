@@ -137,6 +137,8 @@ public final class MonitoringServer implements AutoCloseable {
     }
     private String buildMonitoringResponse() {
 
+        String memoryStatus = "unavailable";
+
         MemoryMetrics metrics = executor.getMetrics();
         long totalKeys = 0;
         long usedMemoryBytes = 0;
@@ -155,6 +157,10 @@ public final class MonitoringServer implements AutoCloseable {
             ? (usedMemoryBytes * 100.0) / maxMemoryBytes
             : 0.0;
 
+        if (executor.getDataStore() instanceof MemoryStore memoryStore) {
+            memoryStatus = memoryStore.getMemoryStatus(memoryUsagePercent);
+        }
+
         return String.format(
                 java.util.Locale.ROOT,
                 """
@@ -163,6 +169,7 @@ public final class MonitoringServer implements AutoCloseable {
                 "used_memory_bytes": %d,
                 "max_memory_bytes": %d,
                 "memory_usage_percent": %.2f,
+                "memory_status": "%s",
                 "active_connections": %d,
                 "commands": {
                     "get": %d,
@@ -178,6 +185,7 @@ public final class MonitoringServer implements AutoCloseable {
                 usedMemoryBytes,
                 maxMemoryBytes,
                 memoryUsagePercent,
+                memoryStatus,
                 metrics.getActiveConnections(),
                 metrics.getGetCount(),
                 metrics.getSetCount(),

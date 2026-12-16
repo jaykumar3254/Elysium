@@ -43,6 +43,9 @@ public class MemoryStore implements DataStore {
     public long getMaxMemoryBytes() {
         return memoryConfig.getMaxMemoryBytes();
     }
+    public String getMemoryStatus(double usagePercent) {
+        return memoryConfig.getMemoryStatus(usagePercent);
+    }
 
     @Override
     public void set(String key, String value) {

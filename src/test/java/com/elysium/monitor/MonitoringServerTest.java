@@ -54,6 +54,7 @@ class MonitoringServerTest {
             assertTrue(response.contains("\"keys\": 0"));
             assertTrue(response.contains("\"used_memory_bytes\": 0"));
             assertTrue(response.contains("\"active_connections\": 0"));
+            assertTrue(response.contains("\"memory_status\": \"normal\""));
 
             assertTrue(connection.getContentType()
                     .contains("application/json"));
