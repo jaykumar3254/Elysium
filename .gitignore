@@ -38,3 +38,6 @@ elysium-dashboard/node_modules/
 ely
 
 #nothing
+data/*.wal
+data/*.snapshot
+
