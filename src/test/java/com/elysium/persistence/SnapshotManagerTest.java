@@ -9,6 +9,8 @@ import com.elysium.storage.Entry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,6 +18,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.zip.CRC32;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -229,4 +232,77 @@ class SnapshotManagerTest {
 
         assertTrue(Files.size(file) > 0);
         }
+
+
+@Test
+void shouldRoundTripLastWalSequenceNumber() throws IOException {
+
+    SnapshotData original = new SnapshotData(
+            Map.of(
+                    "key",
+                    new Entry(new StringValue("value"))
+            ),
+            List.of("key"),
+            125L
+    );
+
+    Path file = tempDir.resolve("wal-sequence.snapshot");
+
+    SnapshotManager.save(original, file);
+
+    SnapshotData loaded = SnapshotManager.load(file);
+
+    assertEquals(125L, loaded.getLastWalSequenceNumber());
+    assertEquals(List.of("key"), loaded.getAccessOrder());
+}
+
+@Test
+void shouldDefaultLegacyConstructorToSequenceZero() {
+
+    SnapshotData snapshot = new SnapshotData(
+            Map.of(
+                    "key",
+                    new Entry(new StringValue("value"))
+            ),
+            List.of("key")
+    );
+
+    assertEquals(0L, snapshot.getLastWalSequenceNumber());
+}
+
+@Test
+void shouldLoadLegacyVersionOneSnapshot() throws IOException {
+
+    ByteArrayOutputStream bodyBuffer = new ByteArrayOutputStream();
+
+    try (DataOutputStream out = new DataOutputStream(bodyBuffer)) {
+        out.writeInt(0x454C5953); // ELYS magic
+        out.writeInt(1);          // Legacy version
+        out.writeInt(0);          // Entry count
+        out.writeInt(0);          // LRU count
+    }
+
+    byte[] body = bodyBuffer.toByteArray();
+
+    CRC32 crc = new CRC32();
+    crc.update(body);
+
+    ByteArrayOutputStream fileBuffer = new ByteArrayOutputStream();
+
+    fileBuffer.write(body);
+
+    try (DataOutputStream out = new DataOutputStream(fileBuffer)) {
+        out.writeLong(crc.getValue());
+    }
+
+    Path file = tempDir.resolve("legacy-v1.snapshot");
+    Files.write(file, fileBuffer.toByteArray());
+
+    SnapshotData loaded = SnapshotManager.load(file);
+
+    assertTrue(loaded.getEntries().isEmpty());
+    assertTrue(loaded.getAccessOrder().isEmpty());
+    assertEquals(0L, loaded.getLastWalSequenceNumber());
+}
+
 }
