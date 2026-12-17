@@ -36,3 +36,5 @@ temp/
 # Optional frontend dashboard (if present)
 elysium-dashboard/node_modules/
 ely
+
+#nothing
