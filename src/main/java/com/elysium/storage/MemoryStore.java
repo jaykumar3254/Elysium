@@ -22,7 +22,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
 
-import com.elysium.persistence.WalOperation;
 import com.elysium.persistence.WalReadResult;
 import com.elysium.persistence.WalRecord;
 
