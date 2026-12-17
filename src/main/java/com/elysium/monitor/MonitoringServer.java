@@ -39,7 +39,7 @@ public final class MonitoringServer implements AutoCloseable {
         httpServer.createContext("/monitor/keys", exchange -> {
             exchange.getResponseHeaders().set(
                     "Access-Control-Allow-Origin",
-                    "http://localhost:5173");
+                    "https://thorough-mindfulness-production-1d460653.up.railway.app");
 
             exchange.getResponseHeaders().set(
                     "Access-Control-Allow-Methods",
@@ -72,7 +72,7 @@ public final class MonitoringServer implements AutoCloseable {
         // Allow requests from the React dashboard
         exchange.getResponseHeaders().set(
                 "Access-Control-Allow-Origin",
-                "http://localhost:5173");
+                "https://thorough-mindfulness-production-1d460653.up.railway.app");
 
         exchange.getResponseHeaders().set(
                 "Access-Control-Allow-Methods",
