@@ -298,7 +298,13 @@ public class ElysiumServer implements AutoCloseable {
         }
     }
 
+    private static final int MAX_COMMAND_LENGTH = 64 * 1024; // 64 KB limit
+
     private void handleClient(Socket clientSocket) throws IOException {
+        String requiredPassword = System.getenv("ELYSIUM_PASSWORD");
+        boolean authRequired = requiredPassword != null && !requiredPassword.isBlank();
+        boolean authenticated = !authRequired;
+
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(
                         clientSocket.getInputStream(),
@@ -312,6 +318,11 @@ public class ElysiumServer implements AutoCloseable {
             String line;
 
             while ((line = reader.readLine()) != null) {
+                if (line.length() > MAX_COMMAND_LENGTH) {
+                    writer.println("ERR command exceeds maximum allowed length");
+                    continue;
+                }
+
                 String trimmed = line.trim();
 
                 if (trimmed.isEmpty()) {
@@ -328,9 +339,32 @@ public class ElysiumServer implements AutoCloseable {
 
                 if ("HELLO".equalsIgnoreCase(trimmed)) {
                     writer.println("WORLD");
-                } else {
-                    writer.println(executor.execute(line));
+                    continue;
                 }
+
+                if (trimmed.regionMatches(true, 0, "AUTH ", 0, 5)
+                        || "AUTH".equalsIgnoreCase(trimmed)) {
+                    if (!authRequired) {
+                        writer.println("OK");
+                        continue;
+                    }
+                    String provided = trimmed.length() > 5 ? trimmed.substring(5).trim() : "";
+                    if (requiredPassword.equals(provided)) {
+                        authenticated = true;
+                        writer.println("OK");
+                    } else {
+                        authenticated = false;
+                        writer.println("ERR invalid password");
+                    }
+                    continue;
+                }
+
+                if (!authenticated) {
+                    writer.println("ERR NOAUTH Authentication required");
+                    continue;
+                }
+
+                writer.println(executor.execute(line));
 
                 if (writer.checkError()) {
                     break;
