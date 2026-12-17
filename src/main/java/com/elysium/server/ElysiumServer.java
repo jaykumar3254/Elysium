@@ -1,5 +1,13 @@
-
 package com.elysium.server;
+
+import com.elysium.command.CommandExecutor;
+import com.elysium.monitor.MonitoringServer;
+import com.elysium.persistence.SnapshotData;
+import com.elysium.persistence.SnapshotManager;
+import com.elysium.persistence.WALManager;
+import com.elysium.persistence.WalReadResult;
+import com.elysium.storage.ExpirationWorker;
+import com.elysium.storage.MemoryStore;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -11,20 +19,11 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-
-import com.elysium.command.CommandExecutor;
-import com.elysium.monitor.MonitoringServer;
-import com.elysium.storage.MemoryStore;
-import com.elysium.storage.ExpirationWorker;
-
-import java.nio.file.Files;
-import java.nio.file.Path;
-
-import com.elysium.persistence.SnapshotData;
-import com.elysium.persistence.SnapshotManager;
 
 public class ElysiumServer implements AutoCloseable {
 
@@ -40,6 +39,8 @@ public class ElysiumServer implements AutoCloseable {
     private MonitoringServer monitoringServer;
 
     private final Path snapshotPath;
+    private final Path walPath;
+    private WALManager walManager;
 
     public ElysiumServer(int port) {
         this(port, 8080, new CommandExecutor(new MemoryStore()));
@@ -64,7 +65,10 @@ public class ElysiumServer implements AutoCloseable {
                 executor,
                 Path.of(System.getProperty(
                         "elysium.snapshot-file",
-                        "data/elysium.snapshot")));
+                        "data/elysium.snapshot")),
+                Path.of(System.getProperty(
+                        "elysium.wal-file",
+                        "data/elysium.wal")));
     }
 
     public ElysiumServer(
@@ -72,6 +76,21 @@ public class ElysiumServer implements AutoCloseable {
             int monitoringPort,
             CommandExecutor executor,
             Path snapshotPath) {
+
+        this(
+                port,
+                monitoringPort,
+                executor,
+                snapshotPath,
+                snapshotPath.resolveSibling("elysium.wal"));
+    }
+
+    public ElysiumServer(
+            int port,
+            int monitoringPort,
+            CommandExecutor executor,
+            Path snapshotPath,
+            Path walPath) {
 
         if (port < 1 || port > 65535) {
             throw new IllegalArgumentException(
@@ -92,43 +111,74 @@ public class ElysiumServer implements AutoCloseable {
         this.snapshotPath = Objects.requireNonNull(
                 snapshotPath, "Snapshot path cannot be null");
 
+        this.walPath = Objects.requireNonNull(
+                walPath, "WAL path cannot be null");
+
         this.clientPool = Executors.newFixedThreadPool(10);
     }
+
     private void restoreSnapshotIfPresent() throws IOException {
 
-            if (Files.notExists(snapshotPath)) {
-                System.out.println(
-                        "No snapshot found. Starting with an empty store.");
-                return;
-            }
-
-            if (!Files.exists(snapshotPath)) {
-                throw new IOException(
-                        "Cannot determine whether snapshot exists: "
-                                + snapshotPath);
-            }
-
-            if (!(executor.getDataStore() instanceof MemoryStore memoryStore)) {
-                throw new IOException(
-                        "Snapshot restoration requires a MemoryStore");
-            }
-
-            try {
-                SnapshotData snapshot = SnapshotManager.load(snapshotPath);
-
-                memoryStore.restoreSnapshot(snapshot);
-
-                System.out.println(
-                        "Snapshot restored successfully from: "
-                                + snapshotPath);
-
-            } catch (IOException | RuntimeException e) {
-                throw new IOException(
-                        "Failed to restore Elysium snapshot from: "
-                                + snapshotPath,
-                        e);
-            }
+        if (Files.notExists(snapshotPath)) {
+            System.out.println(
+                    "No snapshot found. Starting with an empty store.");
+            return;
         }
+
+        if (!Files.exists(snapshotPath)) {
+            throw new IOException(
+                    "Cannot determine whether snapshot exists: "
+                            + snapshotPath);
+        }
+
+        if (!(executor.getDataStore() instanceof MemoryStore memoryStore)) {
+            throw new IOException(
+                    "Snapshot restoration requires a MemoryStore");
+        }
+
+        try {
+            SnapshotData snapshot = SnapshotManager.load(snapshotPath);
+
+            memoryStore.restoreSnapshot(snapshot);
+
+            System.out.println(
+                    "Snapshot restored successfully from: "
+                            + snapshotPath);
+
+        } catch (IOException | RuntimeException e) {
+            throw new IOException(
+                    "Failed to restore Elysium snapshot from: "
+                            + snapshotPath,
+                    e);
+        }
+    }
+
+    private void replayWalIfPresent() throws IOException {
+
+        if (Files.notExists(walPath)) {
+            return;
+        }
+
+        if (!(executor.getDataStore() instanceof MemoryStore memoryStore)) {
+            throw new IOException(
+                    "WAL replay requires a MemoryStore");
+        }
+
+        WALManager replayManager = new WALManager(walPath);
+        WalReadResult result = replayManager.readAll();
+
+        int count = memoryStore.replayWal(result);
+
+        if (result.hasIncompleteTail()) {
+            System.out.println(
+                    "WAL replay stopped at incomplete trailing record at byte offset: "
+                            + result.getIncompleteTailOffset().getAsLong());
+        }
+
+        System.out.println(
+                "WAL replayed successfully (" + count + " record(s)) from: "
+                        + walPath);
+    }
 
     public synchronized void saveSnapshot() throws IOException {
 
@@ -140,6 +190,10 @@ public class ElysiumServer implements AutoCloseable {
         SnapshotData snapshot = memoryStore.createSnapshot();
 
         SnapshotManager.save(snapshot, snapshotPath);
+
+        if (walManager != null) {
+            walManager.reset();
+        }
 
         System.out.println(
                 "Snapshot saved successfully to: " + snapshotPath);
@@ -154,7 +208,15 @@ public class ElysiumServer implements AutoCloseable {
         if (serverSocket != null && !serverSocket.isClosed()) {
             throw new IllegalStateException("Server is already started");
         }
+
         restoreSnapshotIfPresent();
+        replayWalIfPresent();
+
+        if (executor.getDataStore() instanceof MemoryStore memoryStore) {
+            walManager = new WALManager(walPath);
+            walManager.open();
+            memoryStore.setWalManager(walManager);
+        }
 
         serverSocket = new ServerSocket();
         serverSocket.setReuseAddress(true);
@@ -175,6 +237,11 @@ public class ElysiumServer implements AutoCloseable {
             if (monitoringServer != null) {
                 monitoringServer.close();
                 monitoringServer = null;
+            }
+
+            if (walManager != null) {
+                walManager.close();
+                walManager = null;
             }
 
             serverSocket.close();
@@ -215,16 +282,14 @@ public class ElysiumServer implements AutoCloseable {
                         "Client connected: "
                                 + clientSocket.getRemoteSocketAddress());
 
-                
-                    clientPool.submit(() -> {
-                        try (clientSocket) {
-                            handleTrackedClient(clientSocket);
-                        } catch (IOException e) {
-                            System.err.println(
-                                    "Client handling error: " + e.getMessage());
-                        }
-                    });
-
+                clientPool.submit(() -> {
+                    try (clientSocket) {
+                        handleTrackedClient(clientSocket);
+                    } catch (IOException e) {
+                        System.err.println(
+                                "Client handling error: " + e.getMessage());
+                    }
+                });
             }
         } catch (SocketException e) {
             if (!serverSocket.isClosed()) {
@@ -235,9 +300,9 @@ public class ElysiumServer implements AutoCloseable {
 
     private void handleClient(Socket clientSocket) throws IOException {
         try (BufferedReader reader = new BufferedReader(
-                     new InputStreamReader(
-                             clientSocket.getInputStream(),
-                             StandardCharsets.UTF_8));
+                new InputStreamReader(
+                        clientSocket.getInputStream(),
+                        StandardCharsets.UTF_8));
              PrintWriter writer = new PrintWriter(
                      new OutputStreamWriter(
                              clientSocket.getOutputStream(),
@@ -305,9 +370,19 @@ public class ElysiumServer implements AutoCloseable {
         if (expirationWorker != null) {
             expirationWorker.close();
         }
+
         if (monitoringServer != null) {
             monitoringServer.close();
             monitoringServer = null;
+        }
+
+        if (executor.getDataStore() instanceof MemoryStore memoryStore) {
+            memoryStore.setWalManager(null);
+        }
+
+        if (walManager != null) {
+            walManager.close();
+            walManager = null;
         }
 
         clientPool.shutdownNow();
@@ -326,6 +401,7 @@ public class ElysiumServer implements AutoCloseable {
                     "Server error: " + e.getMessage());
         }
     }
+
     private void handleTrackedClient(Socket clientSocket) throws IOException {
         executor.getMetrics().incrementActiveConnections();
 
@@ -335,6 +411,7 @@ public class ElysiumServer implements AutoCloseable {
             executor.getMetrics().decrementActiveConnections();
         }
     }
+
     public int getMonitoringPort() {
         if (monitoringServer == null) {
             throw new IllegalStateException(
@@ -342,5 +419,9 @@ public class ElysiumServer implements AutoCloseable {
         }
 
         return monitoringServer.getPort();
+    }
+
+    public Path getWalPath() {
+        return walPath;
     }
 }
