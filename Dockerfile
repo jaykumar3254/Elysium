@@ -20,6 +20,4 @@ RUN mkdir -p /app/data
 
 EXPOSE 6379 8080
 
-VOLUME ["/app/data"]
-
 ENTRYPOINT ["java", "-cp", "/app/app.jar:/app/lib/*", "com.elysium.server.ElysiumServer"]
