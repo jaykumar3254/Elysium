@@ -5,6 +5,11 @@
 # Maven
 target/
 
+# Local persistence data (WAL & snapshots)
+data/
+*.wal
+*.snap
+
 # IDE
 .idea/
 .vscode/
@@ -19,6 +24,7 @@ Thumbs.db
 
 # Environment
 .env
+.env.*
 
 # Build
 out/
@@ -26,3 +32,7 @@ out/
 # Temporary
 tmp/
 temp/
+
+# Optional frontend dashboard (if present)
+elysium-dashboard/node_modules/
+ely

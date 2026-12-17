@@ -1,0 +1,15 @@
+services:
+  elysium-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: elysium-server
+    ports:
+      - "6379:6379"
+      - "8080:8080"
+    volumes:
+      - elysium-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  elysium-data:

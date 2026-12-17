@@ -67,7 +67,17 @@ The storage engine uses a `ConcurrentHashMap` with a common `Value` abstraction 
 - Client-server integration tests.
 - Concurrent operation tests.
 
-**Latest verified result: 164 tests passed, 0 failures, 0 errors.**
+### 7. Snapshot Persistence
+- Versioned binary snapshot format.
+- Serialization and restoration of strings, lists, sets, and hashes.
+- TTL and LRU ordering preservation.
+- CRC32 checksum validation.
+- Temporary-file writing and atomic replacement when supported.
+- Snapshot restoration before accepting client connections.
+- Configurable snapshot file path.
+- Explicit snapshot saving through `saveSnapshot()`.
+
+**Latest verified result: 298 tests passed, 0 failures, 0 errors.**
 
 ---
 
@@ -266,11 +276,11 @@ telnet 127.0.0.1 6379
 | Phase 5 | Multiple Clients & Concurrency | Completed |
 | Phase 6 | Numeric Operations | Completed |
 | Phase 7 | Complex Data Structures | Completed |
-| Phase 8 | Key Expiration & TTL | Planned |
-| Phase 9 | Persistence & Durability | Planned |
-| Phase 10 | Eviction & Memory Limits | Planned |
-| Phase 11 | Monitoring & Dashboard | Planned |
-| Phase 12 | Benchmarking & Profiling | Planned |
+| Phase 8 | Key Expiration & TTL | Completed |
+| Phase 9 | Persistence & Durability | Completed |
+| Phase 10 | Eviction & Memory Limits | Completed |
+| Phase 11 | Monitoring & Dashboard | Completed |
+| Phase 12 | Snapshot Persistence | Completed |
 | Phase 13 | Containerization & CI/CD | Planned |
 
 ---

@@ -5,6 +5,7 @@ import java.net.HttpURLConnection;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -21,20 +22,36 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import com.elysium.command.CommandExecutor;
 import com.elysium.metrics.MemoryMetrics;
 import com.elysium.server.ElysiumServer;
+import com.elysium.storage.MemoryStore;
 
 class ClientServerIntegrationTest {
+
+    @TempDir
+    Path tempDir;
 
     private ElysiumServer server;
     private Thread serverThread;
     private int testPort;
 
+    private ElysiumServer newIsolatedServer(int port, String prefix) {
+        return new ElysiumServer(
+                port,
+                0,
+                new CommandExecutor(new MemoryStore()),
+                tempDir.resolve(prefix + ".snapshot"),
+                tempDir.resolve(prefix + ".wal")
+        );
+    }
+
     @BeforeEach
     void setUp() throws IOException {
         testPort = findFreePort();
-        server = new ElysiumServer(testPort,0);
+        server = newIsolatedServer(testPort, "main");
         server.start();
 
         serverThread = new Thread(() -> {
@@ -208,101 +225,84 @@ class ClientServerIntegrationTest {
         serverThread.join(2000);
         assertFalse(serverThread.isAlive());
     }
-    
-@Test
-void shouldHandleTenSimultaneousClients() throws Exception {
 
-    final int numberOfClients = 10;
-    int multiClientPort = findFreePort();
+    @Test
+    void shouldHandleTenSimultaneousClients() throws Exception {
+        final int numberOfClients = 10;
+        int multiClientPort = findFreePort();
 
-    ElysiumServer multiClientServer =
-            new ElysiumServer(multiClientPort,0);
+        ElysiumServer multiClientServer = newIsolatedServer(multiClientPort, "multi-client");
 
-    ExecutorService clientPool =
-            Executors.newFixedThreadPool(numberOfClients);
+        ExecutorService clientPool = Executors.newFixedThreadPool(numberOfClients);
+        CountDownLatch connectedClients = new CountDownLatch(numberOfClients);
+        CountDownLatch startCommunication = new CountDownLatch(1);
+        Thread multiClientServerThread = null;
 
-    CountDownLatch connectedClients =
-            new CountDownLatch(numberOfClients);
+        try {
+            multiClientServer.start();
 
-    CountDownLatch startCommunication =
-            new CountDownLatch(1);
-
-    Thread multiClientServerThread = null;
-
-    try {
-        multiClientServer.start();
-
-        multiClientServerThread = new Thread(() -> {
-            try {
-                multiClientServer.startAcceptingConnections();
-            } catch (IOException e) {
-                if (!Thread.currentThread().isInterrupted()) {
-                    throw new RuntimeException(e);
-                }
-            }
-        });
-
-        multiClientServerThread.start();
-
-        List<Future<String>> clientResults = new ArrayList<>();
-
-        for (int i = 0; i < numberOfClients; i++) {
-
-            final int clientId = i;
-
-            Future<String> result = clientPool.submit(() -> {
-
-                try (ElysiumClient client =
-                             new ElysiumClient("127.0.0.1", multiClientPort)) {
-
-                    client.connect();
-
-                    connectedClients.countDown();
-
-                    if (!startCommunication.await(5, TimeUnit.SECONDS)) {
-                        throw new IllegalStateException(
-                                "Timed out waiting to start communication");
+            multiClientServerThread = new Thread(() -> {
+                try {
+                    multiClientServer.startAcceptingConnections();
+                } catch (IOException e) {
+                    if (!Thread.currentThread().isInterrupted()) {
+                        throw new RuntimeException(e);
                     }
-
-                    return client.sendAndReceive("HELLO");
                 }
             });
+            multiClientServerThread.start();
 
-            clientResults.add(result);
-        }
+            List<Future<String>> clientResults = new ArrayList<>();
 
-        assertTrue(
-                connectedClients.await(5, TimeUnit.SECONDS),
-                "All 10 clients should connect within 5 seconds");
+            for (int i = 0; i < numberOfClients; i++) {
+                Future<String> result = clientPool.submit(() -> {
+                    try (ElysiumClient client =
+                                 new ElysiumClient("127.0.0.1", multiClientPort)) {
 
-        startCommunication.countDown();
+                        client.connect();
+                        connectedClients.countDown();
 
-        for (int i = 0; i < numberOfClients; i++) {
-            assertEquals(
-                    "WORLD",
-                    clientResults.get(i).get(5, TimeUnit.SECONDS),
-                    "Client " + i + " should receive WORLD");
-        }
+                        if (!startCommunication.await(5, TimeUnit.SECONDS)) {
+                            throw new IllegalStateException(
+                                    "Timed out waiting to start communication");
+                        }
 
-    } finally {
-        startCommunication.countDown();
+                        return client.sendAndReceive("HELLO");
+                    }
+                });
+                clientResults.add(result);
+            }
 
-        clientPool.shutdownNow();
+            assertTrue(
+                    connectedClients.await(5, TimeUnit.SECONDS),
+                    "All 10 clients should connect within 5 seconds");
 
-        multiClientServer.close();
+            startCommunication.countDown();
 
-        if (multiClientServerThread != null) {
-            multiClientServerThread.join(2000);
+            for (int i = 0; i < numberOfClients; i++) {
+                assertEquals(
+                        "WORLD",
+                        clientResults.get(i).get(5, TimeUnit.SECONDS),
+                        "Client " + i + " should receive WORLD");
+            }
+
+        } finally {
+            startCommunication.countDown();
+            clientPool.shutdownNow();
+            multiClientServer.close();
+
+            if (multiClientServerThread != null) {
+                multiClientServerThread.join(2000);
+            }
         }
     }
-}
 
     @Test
     void shouldHandleConcurrentSetGetAndDelOperations() throws Exception {
         final int numberOfClients = 10;
         int port = findFreePort();
 
-        ElysiumServer concurrentServer = new ElysiumServer(port,0);
+        ElysiumServer concurrentServer = newIsolatedServer(port, "concurrent");
         ExecutorService pool = Executors.newFixedThreadPool(numberOfClients);
         Thread serverThread = null;
 
@@ -383,7 +383,6 @@ void shouldHandleTenSimultaneousClients() throws Exception {
         }
     }
 
-
     private int findFreePort() throws IOException {
         try (ServerSocket socket = new ServerSocket(0)) {
             return socket.getLocalPort();
@@ -391,21 +390,20 @@ void shouldHandleTenSimultaneousClients() throws Exception {
     }
 
     private void waitForActiveConnections(
-        MemoryMetrics metrics, long expected) throws InterruptedException {
+            MemoryMetrics metrics, long expected) throws InterruptedException {
 
-    long deadline = System.nanoTime()
-            + TimeUnit.SECONDS.toNanos(3);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
 
-    while (System.nanoTime() < deadline) {
-        if (metrics.getActiveConnections() == expected) {
-            return;
+        while (System.nanoTime() < deadline) {
+            if (metrics.getActiveConnections() == expected) {
+                return;
+            }
+            Thread.sleep(10);
         }
 
-        Thread.sleep(10);
+        assertEquals(expected, metrics.getActiveConnections());
     }
 
-    assertEquals(expected, metrics.getActiveConnections());
-}
     @Test
     void shouldTrackSingleActiveConnection() throws Exception {
         MemoryMetrics metrics = server.getExecutor().getMetrics();
@@ -416,10 +414,11 @@ void shouldHandleTenSimultaneousClients() throws Exception {
 
         waitForActiveConnections(metrics, 0);
     }
+
     @Test
     void shouldTrackMultipleActiveConnections() throws Exception {
         int port = findFreePort();
-        ElysiumServer multiServer = new ElysiumServer(port,0);
+        ElysiumServer multiServer = newIsolatedServer(port, "track-multi");
 
         Thread acceptingThread = null;
         List<Socket> clients = new ArrayList<>();
@@ -436,7 +435,6 @@ void shouldHandleTenSimultaneousClients() throws Exception {
                     }
                 }
             });
-
             acceptingThread.start();
 
             MemoryMetrics metrics = multiServer.getExecutor().getMetrics();
@@ -446,7 +444,6 @@ void shouldHandleTenSimultaneousClients() throws Exception {
             }
 
             waitForActiveConnections(metrics, 5);
-
             assertEquals(5, metrics.getActiveConnections());
 
         } finally {
@@ -464,49 +461,50 @@ void shouldHandleTenSimultaneousClients() throws Exception {
             }
         }
     }
+
     @Test
-void shouldStartMonitoringApiAlongsideTcpServer() throws Exception {
-    int monitoringPort = server.getMonitoringPort();
+    void shouldStartMonitoringApiAlongsideTcpServer() throws Exception {
+        int monitoringPort = server.getMonitoringPort();
 
-    URI uri = URI.create(
-            "http://localhost:" + monitoringPort + "/monitor/info");
+        URI uri = URI.create(
+                "http://localhost:" + monitoringPort + "/monitor/info");
 
-    HttpURLConnection connection =
-            (HttpURLConnection) uri.toURL().openConnection();
+        HttpURLConnection connection =
+                (HttpURLConnection) uri.toURL().openConnection();
 
-    connection.setRequestMethod("GET");
+        connection.setRequestMethod("GET");
 
-    try {
-        assertEquals(200, connection.getResponseCode());
+        try {
+            assertEquals(200, connection.getResponseCode());
 
-        String response = new String(
-                connection.getInputStream().readAllBytes());
+            String response = new String(
+                    connection.getInputStream().readAllBytes());
 
-        assertTrue(response.contains("\"keys\": 0"));
-        assertTrue(response.contains("\"active_connections\": 0"));
-    } finally {
-        connection.disconnect();
+            assertTrue(response.contains("\"keys\": 0"));
+            assertTrue(response.contains("\"active_connections\": 0"));
+        } finally {
+            connection.disconnect();
+        }
     }
-}
 
-@Test
-void shouldStopMonitoringApiWhenElysiumServerCloses() throws Exception {
-    int monitoringPort = server.getMonitoringPort();
+    @Test
+    void shouldStopMonitoringApiWhenElysiumServerCloses() throws Exception {
+        int monitoringPort = server.getMonitoringPort();
 
-    server.close();
+        server.close();
 
-    URI uri = URI.create(
-            "http://localhost:" + monitoringPort + "/monitor/info");
+        URI uri = URI.create(
+                "http://localhost:" + monitoringPort + "/monitor/info");
 
-    assertThrows(
-            IOException.class,
-            () -> {
-                HttpURLConnection connection =
-                        (HttpURLConnection) uri.toURL().openConnection();
+        assertThrows(
+                IOException.class,
+                () -> {
+                    HttpURLConnection connection =
+                            (HttpURLConnection) uri.toURL().openConnection();
 
-                connection.setConnectTimeout(1000);
-                connection.setReadTimeout(1000);
-                connection.getResponseCode();
-            });
-}
+                    connection.setConnectTimeout(1000);
+                    connection.setReadTimeout(1000);
+                    connection.getResponseCode();
+                });
+    }
 }

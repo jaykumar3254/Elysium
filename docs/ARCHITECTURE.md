@@ -89,7 +89,13 @@ The model layer will represent stored values. The planned data types include str
 
 ### 4.7 Persistence
 
-The persistence layer will eventually support snapshots and a Write-Ahead Log (WAL) to recover data after a restart.
+The persistence layer provides versioned binary snapshots of the in-memory database.
+
+`SnapshotManager` handles serialization, checksum validation, and file replacement. `SnapshotData` represents an independent snapshot of database entries and LRU metadata.
+
+`ElysiumServer` restores an existing snapshot during startup before accepting client connections.
+
+Snapshot saving is currently explicit through `saveSnapshot()`. Automatic shutdown persistence and WAL recovery are future improvements.
 
 **Package:** `com.elysium.persistence`
 
@@ -164,7 +170,7 @@ The architecture will evolve through the following stages:
 
 ## 10. Current Implementation Status
 
-The project currently has a Maven-based Java structure and the initial package skeleton. The components described above represent the intended architecture; features will be marked as implemented only after their code and tests are completed.
+The project currently has a Maven-based Java structure and Phase-12 is completed. The components described above represent the intended architecture; features will be marked as implemented only after their code and tests are completed.
 
 This document will be updated as the architecture evolves.
 
