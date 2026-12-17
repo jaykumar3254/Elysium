@@ -32,7 +32,8 @@ import java.util.zip.CRC32;
 public final class SnapshotManager {
 
     private static final int MAGIC = 0x454C5953; // ELYS
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
+    private static final int LEGACY_VERSION = 1;
 
     private static final byte STRING = 1;
     private static final byte LIST = 2;
@@ -126,6 +127,7 @@ public final class SnapshotManager {
 
             out.writeInt(MAGIC);
             out.writeInt(VERSION);
+            out.writeLong(snapshot.getLastWalSequenceNumber());
             out.writeInt(entries.size());
 
             for (Map.Entry<String, Entry> item : entries.entrySet()) {
@@ -195,9 +197,17 @@ public final class SnapshotManager {
 
             int version = in.readInt();
 
-            if (version != VERSION) {
+            if (version != VERSION && version != LEGACY_VERSION) {
                 throw new IOException(
                         "Unsupported snapshot version: " + version);
+            }
+
+            long lastWalSequenceNumber = version >= 2
+                    ? in.readLong()
+                    : 0L;
+
+            if (lastWalSequenceNumber < 0) {
+                throw new IOException("Invalid WAL sequence number");
             }
 
             int count = in.readInt();
@@ -248,7 +258,11 @@ public final class SnapshotManager {
                 throw new IOException("Unexpected trailing snapshot data");
             }
 
-            return new SnapshotData(entries, accessOrder);
+            return new SnapshotData(
+                    entries,
+                    accessOrder,
+                    lastWalSequenceNumber
+            );
 
         } catch (IllegalArgumentException | ArithmeticException e) {
             throw new IOException("Invalid snapshot contents", e);

@@ -1,12 +1,18 @@
-
 package com.elysium.storage;
 
+import com.elysium.config.MemoryConfig;
 import com.elysium.model.HashValue;
 import com.elysium.model.ListValue;
 import com.elysium.model.SetValue;
 import com.elysium.model.StringValue;
 import com.elysium.model.Value;
+import com.elysium.monitor.KeyInfo;
+import com.elysium.persistence.SnapshotData;
+import com.elysium.persistence.WALManager;
+import com.elysium.persistence.WalTransaction;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -14,47 +20,74 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicLong;
 
-import com.elysium.monitor.KeyInfo;
-
-import com.elysium.config.MemoryConfig;
-
-import com.elysium.persistence.SnapshotData;
+import com.elysium.persistence.WalOperation;
+import com.elysium.persistence.WalReadResult;
+import com.elysium.persistence.WalRecord;
 
 public class MemoryStore implements DataStore {
 
     private final MemoryConfig memoryConfig;
+    private volatile WALManager walManager;
 
     private final LRUEvictionPolicy evictionPolicy =
-        new LRUEvictionPolicy();
+            new LRUEvictionPolicy();
 
     private final ConcurrentMap<String, Entry> storage =
-        new ConcurrentHashMap<>();
+            new ConcurrentHashMap<>();
 
     private final Object memoryLock = new Object();
 
-    private final java.util.concurrent.atomic.AtomicLong evictedKeyCount =
-            new java.util.concurrent.atomic.AtomicLong();
+    private final AtomicLong evictedKeyCount =
+            new AtomicLong();
 
     public MemoryStore() {
-        this(MemoryConfig.fromSystemProperties());
+        this(MemoryConfig.fromSystemProperties(), null);
     }
 
     public MemoryStore(MemoryConfig memoryConfig) {
+        this(memoryConfig, null);
+    }
+
+    public MemoryStore(MemoryConfig memoryConfig, WALManager walManager) {
         this.memoryConfig = Objects.requireNonNull(
                 memoryConfig,
                 "MemoryConfig cannot be null"
         );
+        this.walManager = walManager;
+    }
+
+    public void setWalManager(WALManager walManager) {
+        synchronized (memoryLock) {
+            this.walManager = walManager;
+        }
+    }
+
+    public WALManager getWalManager() {
+        return walManager;
     }
 
     public long getMaxMemoryBytes() {
         return memoryConfig.getMaxMemoryBytes();
     }
+
     public String getMemoryStatus(double usagePercent) {
         return memoryConfig.getMemoryStatus(usagePercent);
     }
 
-    
+    private void appendWal(List<WalTransaction.Operation> operations) {
+        WALManager manager = this.walManager;
+        if (manager == null || operations.isEmpty()) {
+            return;
+        }
+        try {
+            manager.append(new WalTransaction(operations));
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to append WAL transaction", e);
+        }
+    }
+
     @Override
     public void set(String key, String value) {
         Objects.requireNonNull(key, "Key cannot be null");
@@ -63,13 +96,19 @@ public class MemoryStore implements DataStore {
         synchronized (memoryLock) {
             Entry replacement = new Entry(new StringValue(value));
 
-            ensureCapacity(key, replacement);
+            List<String> evicted = ensureCapacity(key, replacement);
+
+            List<WalTransaction.Operation> ops = new ArrayList<>();
+            for (String evictedKey : evicted) {
+                ops.add(WalTransaction.delete(evictedKey));
+            }
+            ops.add(WalTransaction.put(key, replacement));
+            appendWal(ops);
 
             storage.put(key, replacement);
             evictionPolicy.recordAccess(key);
         }
     }
-
 
     @Override
     public String get(String key) {
@@ -83,6 +122,7 @@ public class MemoryStore implements DataStore {
             }
 
             if (entry.isExpired()) {
+                appendWal(List.of(WalTransaction.delete(key)));
                 storage.remove(key, entry);
                 evictionPolicy.remove(key);
                 return null;
@@ -105,27 +145,31 @@ public class MemoryStore implements DataStore {
         Objects.requireNonNull(key, "Key cannot be null");
 
         synchronized (memoryLock) {
+            if (storage.containsKey(key)) {
+                appendWal(List.of(WalTransaction.delete(key)));
+            }
             storage.remove(key);
             evictionPolicy.remove(key);
         }
     }
 
     @Override
-        public boolean exists(String key) {
-            return getLiveEntry(key) != null;
-        }
+    public boolean exists(String key) {
+        return getLiveEntry(key) != null;
+    }
 
-    
     @Override
     public long increment(String key) {
         Objects.requireNonNull(key, "Key cannot be null");
 
         synchronized (memoryLock) {
             Entry currentEntry = storage.get(key);
+            List<WalTransaction.Operation> ops = new ArrayList<>();
 
             if (currentEntry != null && currentEntry.isExpired()) {
                 storage.remove(key, currentEntry);
                 evictionPolicy.remove(key);
+                ops.add(WalTransaction.delete(key));
                 currentEntry = null;
             }
 
@@ -143,7 +187,12 @@ public class MemoryStore implements DataStore {
                     expiration
             );
 
-            ensureCapacity(key, replacement);
+            List<String> evicted = ensureCapacity(key, replacement);
+            for (String evictedKey : evicted) {
+                ops.add(WalTransaction.delete(evictedKey));
+            }
+            ops.add(WalTransaction.put(key, replacement));
+            appendWal(ops);
 
             storage.put(key, replacement);
             evictionPolicy.recordAccess(key);
@@ -158,10 +207,12 @@ public class MemoryStore implements DataStore {
 
         synchronized (memoryLock) {
             Entry currentEntry = storage.get(key);
+            List<WalTransaction.Operation> ops = new ArrayList<>();
 
             if (currentEntry != null && currentEntry.isExpired()) {
                 storage.remove(key, currentEntry);
                 evictionPolicy.remove(key);
+                ops.add(WalTransaction.delete(key));
                 currentEntry = null;
             }
 
@@ -179,7 +230,12 @@ public class MemoryStore implements DataStore {
                     expiration
             );
 
-            ensureCapacity(key, replacement);
+            List<String> evicted = ensureCapacity(key, replacement);
+            for (String evictedKey : evicted) {
+                ops.add(WalTransaction.delete(evictedKey));
+            }
+            ops.add(WalTransaction.put(key, replacement));
+            appendWal(ops);
 
             storage.put(key, replacement);
             evictionPolicy.recordAccess(key);
@@ -187,7 +243,6 @@ public class MemoryStore implements DataStore {
             return updated;
         }
     }
-
 
     private long getNumericValue(Value value) {
         if (value == null) {
@@ -202,7 +257,6 @@ public class MemoryStore implements DataStore {
         return Long.parseLong(stringValue.getValue());
     }
 
-    
     @Override
     public long lpush(String key, List<String> values) {
         Objects.requireNonNull(key, "Key cannot be null");
@@ -210,10 +264,12 @@ public class MemoryStore implements DataStore {
 
         synchronized (memoryLock) {
             Entry currentEntry = storage.get(key);
+            List<WalTransaction.Operation> ops = new ArrayList<>();
 
             if (currentEntry != null && currentEntry.isExpired()) {
                 storage.remove(key, currentEntry);
                 evictionPolicy.remove(key);
+                ops.add(WalTransaction.delete(key));
                 currentEntry = null;
             }
 
@@ -241,7 +297,12 @@ public class MemoryStore implements DataStore {
 
             Entry replacement = new Entry(replacementList, expiration);
 
-            ensureCapacity(key, replacement);
+            List<String> evicted = ensureCapacity(key, replacement);
+            for (String evictedKey : evicted) {
+                ops.add(WalTransaction.delete(evictedKey));
+            }
+            ops.add(WalTransaction.put(key, replacement));
+            appendWal(ops);
 
             storage.put(key, replacement);
             evictionPolicy.recordAccess(key);
@@ -257,10 +318,12 @@ public class MemoryStore implements DataStore {
 
         synchronized (memoryLock) {
             Entry currentEntry = storage.get(key);
+            List<WalTransaction.Operation> ops = new ArrayList<>();
 
             if (currentEntry != null && currentEntry.isExpired()) {
                 storage.remove(key, currentEntry);
                 evictionPolicy.remove(key);
+                ops.add(WalTransaction.delete(key));
                 currentEntry = null;
             }
 
@@ -288,7 +351,12 @@ public class MemoryStore implements DataStore {
 
             Entry replacement = new Entry(replacementList, expiration);
 
-            ensureCapacity(key, replacement);
+            List<String> evicted = ensureCapacity(key, replacement);
+            for (String evictedKey : evicted) {
+                ops.add(WalTransaction.delete(evictedKey));
+            }
+            ops.add(WalTransaction.put(key, replacement));
+            appendWal(ops);
 
             storage.put(key, replacement);
             evictionPolicy.recordAccess(key);
@@ -297,8 +365,6 @@ public class MemoryStore implements DataStore {
         }
     }
 
-
-    
     @Override
     public String lpop(String key) {
         Objects.requireNonNull(key, "Key cannot be null");
@@ -311,6 +377,7 @@ public class MemoryStore implements DataStore {
             }
 
             if (entry.isExpired()) {
+                appendWal(List.of(WalTransaction.delete(key)));
                 storage.remove(key, entry);
                 evictionPolicy.remove(key);
                 return null;
@@ -323,17 +390,26 @@ public class MemoryStore implements DataStore {
             }
 
             if (list.size() == 0) {
+                appendWal(List.of(WalTransaction.delete(key)));
                 storage.remove(key, entry);
                 evictionPolicy.remove(key);
                 return null;
             }
 
-            String result = list.removeFirst();
+            ListValue copyList = new ListValue();
+            for (String item : list.range(0, -1)) {
+                copyList.addLast(item);
+            }
+            String result = copyList.removeFirst();
 
-            if (list.size() == 0) {
+            if (copyList.size() == 0) {
+                appendWal(List.of(WalTransaction.delete(key)));
                 storage.remove(key, entry);
                 evictionPolicy.remove(key);
             } else {
+                Entry replacement = new Entry(copyList, entry.getExpiresAtMillis());
+                appendWal(List.of(WalTransaction.put(key, replacement)));
+                storage.put(key, replacement);
                 evictionPolicy.recordAccess(key);
             }
 
@@ -353,6 +429,7 @@ public class MemoryStore implements DataStore {
             }
 
             if (entry.isExpired()) {
+                appendWal(List.of(WalTransaction.delete(key)));
                 storage.remove(key, entry);
                 evictionPolicy.remove(key);
                 return null;
@@ -365,24 +442,32 @@ public class MemoryStore implements DataStore {
             }
 
             if (list.size() == 0) {
+                appendWal(List.of(WalTransaction.delete(key)));
                 storage.remove(key, entry);
                 evictionPolicy.remove(key);
                 return null;
             }
 
-            String result = list.removeLast();
+            ListValue copyList = new ListValue();
+            for (String item : list.range(0, -1)) {
+                copyList.addLast(item);
+            }
+            String result = copyList.removeLast();
 
-            if (list.size() == 0) {
+            if (copyList.size() == 0) {
+                appendWal(List.of(WalTransaction.delete(key)));
                 storage.remove(key, entry);
                 evictionPolicy.remove(key);
             } else {
+                Entry replacement = new Entry(copyList, entry.getExpiresAtMillis());
+                appendWal(List.of(WalTransaction.put(key, replacement)));
+                storage.put(key, replacement);
                 evictionPolicy.recordAccess(key);
             }
 
             return result;
         }
     }
-
 
     @Override
     public List<String> lrange(String key, int start, int stop) {
@@ -411,7 +496,6 @@ public class MemoryStore implements DataStore {
         return list;
     }
 
-    
     @Override
     public long sadd(String key, List<String> members) {
         Objects.requireNonNull(key, "Key cannot be null");
@@ -419,10 +503,12 @@ public class MemoryStore implements DataStore {
 
         synchronized (memoryLock) {
             Entry currentEntry = storage.get(key);
+            List<WalTransaction.Operation> ops = new ArrayList<>();
 
             if (currentEntry != null && currentEntry.isExpired()) {
                 storage.remove(key, currentEntry);
                 evictionPolicy.remove(key);
+                ops.add(WalTransaction.delete(key));
                 currentEntry = null;
             }
 
@@ -455,7 +541,12 @@ public class MemoryStore implements DataStore {
 
             Entry replacement = new Entry(replacementSet, expiration);
 
-            ensureCapacity(key, replacement);
+            List<String> evicted = ensureCapacity(key, replacement);
+            for (String evictedKey : evicted) {
+                ops.add(WalTransaction.delete(evictedKey));
+            }
+            ops.add(WalTransaction.put(key, replacement));
+            appendWal(ops);
 
             storage.put(key, replacement);
             evictionPolicy.recordAccess(key);
@@ -463,7 +554,6 @@ public class MemoryStore implements DataStore {
             return added;
         }
     }
-
 
     @Override
     public long srem(String key, List<String> members) {
@@ -478,6 +568,7 @@ public class MemoryStore implements DataStore {
             }
 
             if (entry.isExpired()) {
+                appendWal(List.of(WalTransaction.delete(key)));
                 storage.remove(key, entry);
                 evictionPolicy.remove(key);
                 return 0L;
@@ -489,18 +580,27 @@ public class MemoryStore implements DataStore {
                 );
             }
 
+            SetValue copySet = new SetValue();
+            for (String existing : set.members()) {
+                copySet.add(existing);
+            }
+
             long removed = 0L;
 
             for (String member : members) {
-                if (set.remove(member)) {
+                if (copySet.remove(member)) {
                     removed++;
                 }
             }
 
-            if (set.size() == 0) {
+            if (copySet.size() == 0) {
+                appendWal(List.of(WalTransaction.delete(key)));
                 storage.remove(key, entry);
                 evictionPolicy.remove(key);
             } else if (removed > 0) {
+                Entry replacement = new Entry(copySet, entry.getExpiresAtMillis());
+                appendWal(List.of(WalTransaction.put(key, replacement)));
+                storage.put(key, replacement);
                 evictionPolicy.recordAccess(key);
             }
 
@@ -535,7 +635,6 @@ public class MemoryStore implements DataStore {
         return set;
     }
 
-    
     @Override
     public long hset(String key, String field, String value) {
         Objects.requireNonNull(key, "Key cannot be null");
@@ -544,10 +643,12 @@ public class MemoryStore implements DataStore {
 
         synchronized (memoryLock) {
             Entry currentEntry = storage.get(key);
+            List<WalTransaction.Operation> ops = new ArrayList<>();
 
             if (currentEntry != null && currentEntry.isExpired()) {
                 storage.remove(key, currentEntry);
                 evictionPolicy.remove(key);
+                ops.add(WalTransaction.delete(key));
                 currentEntry = null;
             }
 
@@ -569,7 +670,12 @@ public class MemoryStore implements DataStore {
 
             Entry replacement = new Entry(replacementHash, expiration);
 
-            ensureCapacity(key, replacement);
+            List<String> evicted = ensureCapacity(key, replacement);
+            for (String evictedKey : evicted) {
+                ops.add(WalTransaction.delete(evictedKey));
+            }
+            ops.add(WalTransaction.put(key, replacement));
+            appendWal(ops);
 
             storage.put(key, replacement);
             evictionPolicy.recordAccess(key);
@@ -577,7 +683,6 @@ public class MemoryStore implements DataStore {
             return added ? 1L : 0L;
         }
     }
-
 
     @Override
     public String hget(String key, String field) {
@@ -598,6 +703,7 @@ public class MemoryStore implements DataStore {
             }
 
             if (entry.isExpired()) {
+                appendWal(List.of(WalTransaction.delete(key)));
                 storage.remove(key, entry);
                 evictionPolicy.remove(key);
                 return 0L;
@@ -609,12 +715,18 @@ public class MemoryStore implements DataStore {
                 );
             }
 
-            boolean removed = hash.remove(field);
+            HashValue copyHash = new HashValue();
+            hash.entries().forEach(copyHash::put);
+            boolean removed = copyHash.remove(field);
 
-            if (hash.size() == 0) {
+            if (copyHash.size() == 0) {
+                appendWal(List.of(WalTransaction.delete(key)));
                 storage.remove(key, entry);
                 evictionPolicy.remove(key);
             } else if (removed) {
+                Entry replacement = new Entry(copyHash, entry.getExpiresAtMillis());
+                appendWal(List.of(WalTransaction.put(key, replacement)));
+                storage.put(key, replacement);
                 evictionPolicy.recordAccess(key);
             }
 
@@ -642,6 +754,7 @@ public class MemoryStore implements DataStore {
 
         return hash;
     }
+
     @Override
     public long expire(String key, long seconds) {
         Objects.requireNonNull(key, "Key cannot be null");
@@ -659,16 +772,20 @@ public class MemoryStore implements DataStore {
             }
 
             if (entry.isExpired()) {
+                appendWal(List.of(WalTransaction.delete(key)));
                 storage.remove(key, entry);
                 evictionPolicy.remove(key);
                 return 0L;
             }
 
-            storage.put(key, entry.withExpiration(expirationTime));
+            Entry updated = entry.withExpiration(expirationTime);
+            appendWal(List.of(WalTransaction.put(key, updated)));
+            storage.put(key, updated);
 
             return 1L;
         }
     }
+
     @Override
     public long ttl(String key) {
         Entry entry = getLiveEntry(key);
@@ -686,7 +803,7 @@ public class MemoryStore implements DataStore {
 
         return Math.max(0L, remainingMillis / 1000L);
     }
-    
+
     public int purgeExpiredEntries() {
         synchronized (memoryLock) {
             return purgeExpiredEntriesLocked();
@@ -739,6 +856,7 @@ public class MemoryStore implements DataStore {
             return entry;
         }
     }
+
     public long getTotalKeyCount() {
         long count = 0;
 
@@ -750,6 +868,7 @@ public class MemoryStore implements DataStore {
 
         return count;
     }
+
     public long getEstimatedMemoryUsageBytes() {
         long total = 0;
 
@@ -770,85 +889,81 @@ public class MemoryStore implements DataStore {
         return total;
     }
 
-public List<KeyInfo> getKeySnapshot() {
-    List<KeyInfo> snapshot = new ArrayList<>();
+    public List<KeyInfo> getKeySnapshot() {
+        List<KeyInfo> snapshot = new ArrayList<>();
 
-    for (String key : storage.keySet()) {
-        Entry entry = getLiveEntry(key);
+        for (String key : storage.keySet()) {
+            Entry entry = getLiveEntry(key);
 
-        if (entry == null) {
-            continue;
+            if (entry == null) {
+                continue;
+            }
+
+            Value value = entry.getValue();
+
+            String type;
+            Object displayValue;
+
+            if (value instanceof StringValue stringValue) {
+                type = "STRING";
+                displayValue = stringValue.getValue();
+
+            } else if (value instanceof ListValue listValue) {
+                type = "LIST";
+                displayValue = listValue.range(0, -1);
+
+            } else if (value instanceof SetValue setValue) {
+                type = "SET";
+                displayValue = setValue.members();
+
+            } else if (value instanceof HashValue hashValue) {
+                type = "HASH";
+                displayValue = hashValue.entries();
+
+            } else {
+                type = "UNKNOWN";
+                displayValue = null;
+            }
+
+            long ttl = ttl(key);
+
+            snapshot.add(new KeyInfo(
+                    key,
+                    type,
+                    displayValue,
+                    ttl
+            ));
         }
 
-        Value value = entry.getValue();
+        snapshot.sort(Comparator.comparing(KeyInfo::key));
 
-        String type;
-        Object displayValue;
-
-        if (value instanceof StringValue stringValue) {
-            type = "STRING";
-            displayValue = stringValue.getValue();
-
-        } else if (value instanceof ListValue listValue) {
-            type = "LIST";
-            displayValue = listValue.range(0, -1);
-
-        } else if (value instanceof SetValue setValue) {
-            type = "SET";
-            displayValue = setValue.members();
-
-        } else if (value instanceof HashValue hashValue) {
-            type = "HASH";
-            displayValue = hashValue.entries();
-
-        } else {
-            type = "UNKNOWN";
-            displayValue = null;
-        }
-
-        long ttl = ttl(key);
-
-        snapshot.add(new KeyInfo(
-                key,
-                type,
-                displayValue,
-                ttl
-        ));
+        return List.copyOf(snapshot);
     }
 
-    snapshot.sort(Comparator.comparing(KeyInfo::key));
+    public String getLeastRecentlyUsedKey() {
+        return evictionPolicy.getLeastRecentlyUsedKey()
+                .orElse(null);
+    }
 
-    return List.copyOf(snapshot);
-}
+    public int getTrackedKeyCount() {
+        return evictionPolicy.size();
+    }
 
-public String getLeastRecentlyUsedKey() {
-    return evictionPolicy.getLeastRecentlyUsedKey()
-            .orElse(null);
-}
+    public long getEvictedKeyCount() {
+        return evictedKeyCount.get();
+    }
 
-public int getTrackedKeyCount() {
-    return evictionPolicy.size();
-}
+    private long getEntryMemoryBytes(String key, Entry entry) {
+        long keyBytes = key.getBytes(
+                java.nio.charset.StandardCharsets.UTF_8
+        ).length;
 
-public long getEvictedKeyCount() {
-    return evictedKeyCount.get();
-}
+        return Math.addExact(
+                keyBytes,
+                entry.getValue().estimatedMemoryBytes()
+        );
+    }
 
-private long getEntryMemoryBytes(String key, Entry entry) {
-    long keyBytes = key.getBytes(
-            java.nio.charset.StandardCharsets.UTF_8
-    ).length;
-
-    return Math.addExact(
-            keyBytes,
-            entry.getValue().estimatedMemoryBytes()
-    );
-}
-
-    /**
-     * Calculates memory usage without modifying LRU access order.
-     * Caller must hold memoryLock.
-     */
     private long calculateCurrentMemoryUsage() {
         long total = 0L;
 
@@ -866,10 +981,6 @@ private long getEntryMemoryBytes(String key, Entry entry) {
         return total;
     }
 
-    /**
-     * Removes expired entries and their LRU tracking.
-     * Caller must hold memoryLock.
-     */
     private int purgeExpiredEntriesLocked() {
         int removedCount = 0;
 
@@ -893,304 +1004,323 @@ private long getEntryMemoryBytes(String key, Entry entry) {
 
         return removedCount;
     }
-    
-/**
- * Ensures that a replacement entry fits within the configured limit.
- *
- * Must be called while holding memoryLock.
- */
-private void ensureCapacity(String protectedKey, Entry replacement) {
 
-    if (!Thread.holdsLock(memoryLock)) {
-        throw new IllegalStateException(
-                "Capacity management requires memoryLock"
-        );
-    }
-
-    Objects.requireNonNull(protectedKey, "Key cannot be null");
-    Objects.requireNonNull(replacement, "Replacement cannot be null");
-
-    long maxMemory = memoryConfig.getMaxMemoryBytes();
-
-    // Remove expired entries before calculating memory usage.
-    purgeExpiredEntriesLocked();
-
-    long replacementBytes =
-            getEntryMemoryBytes(protectedKey, replacement);
-
-    // A single entry must fit independently.
-    if (replacementBytes > maxMemory) {
-        throw new IllegalStateException(
-                "Entry exceeds maximum memory limit"
-        );
-    }
-
-    long currentUsage = calculateCurrentMemoryUsage();
-
-    Entry existingEntry = storage.get(protectedKey);
-
-    long oldBytes = existingEntry == null
-            ? 0L
-            : getEntryMemoryBytes(protectedKey, existingEntry);
-
-    // Calculate projected memory after replacing the target key.
-    long projectedUsage = Math.addExact(
-            Math.subtractExact(currentUsage, oldBytes),
-            replacementBytes
-    );
-
-    if (projectedUsage <= maxMemory) {
-        return;
-    }
-
-    /*
-     * Phase 1: Preflight.
-     * Determine whether enough memory can be reclaimed
-     * before actually removing any existing keys.
+    /**
+     * Ensures that a replacement entry fits within the configured limit.
+     * Returns the list of keys evicted during capacity reclamation.
      */
-    List<String> candidates =
-            evictionPolicy.getKeysInAccessOrderExcluding(protectedKey);
+    private List<String> ensureCapacity(String protectedKey, Entry replacement) {
 
-    long reclaimableBytes = 0L;
-
-    for (String candidate : candidates) {
-
-        Entry candidateEntry = storage.get(candidate);
-
-        // Clean up stale tracking information.
-        if (candidateEntry == null) {
-            evictionPolicy.remove(candidate);
-            continue;
+        if (!Thread.holdsLock(memoryLock)) {
+            throw new IllegalStateException(
+                    "Capacity management requires memoryLock"
+            );
         }
 
-        // Expired entries should already have been purged.
-        if (candidateEntry.isExpired()) {
-            if (storage.remove(candidate, candidateEntry)) {
-                evictionPolicy.remove(candidate);
-            }
-            continue;
+        Objects.requireNonNull(protectedKey, "Key cannot be null");
+        Objects.requireNonNull(replacement, "Replacement cannot be null");
+
+        List<String> evictedKeys = new ArrayList<>();
+        long maxMemory = memoryConfig.getMaxMemoryBytes();
+
+        purgeExpiredEntriesLocked();
+
+        long replacementBytes =
+                getEntryMemoryBytes(protectedKey, replacement);
+
+        if (replacementBytes > maxMemory) {
+            throw new IllegalStateException(
+                    "Entry exceeds maximum memory limit"
+            );
         }
 
-        reclaimableBytes = Math.addExact(
-                reclaimableBytes,
-                getEntryMemoryBytes(candidate, candidateEntry)
+        long currentUsage = calculateCurrentMemoryUsage();
+
+        Entry existingEntry = storage.get(protectedKey);
+
+        long oldBytes = existingEntry == null
+                ? 0L
+                : getEntryMemoryBytes(protectedKey, existingEntry);
+
+        long projectedUsage = Math.addExact(
+                Math.subtractExact(currentUsage, oldBytes),
+                replacementBytes
         );
+
+        if (projectedUsage <= maxMemory) {
+            return evictedKeys;
+        }
+
+        List<String> candidates =
+                evictionPolicy.getKeysInAccessOrderExcluding(protectedKey);
+
+        long reclaimableBytes = 0L;
+
+        for (String candidate : candidates) {
+
+            Entry candidateEntry = storage.get(candidate);
+
+            if (candidateEntry == null) {
+                evictionPolicy.remove(candidate);
+                continue;
+            }
+
+            if (candidateEntry.isExpired()) {
+                if (storage.remove(candidate, candidateEntry)) {
+                    evictionPolicy.remove(candidate);
+                }
+                continue;
+            }
+
+            reclaimableBytes = Math.addExact(
+                    reclaimableBytes,
+                    getEntryMemoryBytes(candidate, candidateEntry)
+            );
+
+            if (Math.subtractExact(
+                    projectedUsage,
+                    reclaimableBytes
+            ) <= maxMemory) {
+                break;
+            }
+        }
 
         if (Math.subtractExact(
                 projectedUsage,
                 reclaimableBytes
-        ) <= maxMemory) {
-            break;
-        }
-    }
-
-    // Do not partially evict if sufficient capacity is unavailable.
-    if (Math.subtractExact(
-            projectedUsage,
-            reclaimableBytes
-    ) > maxMemory) {
-        throw new IllegalStateException(
-                "Unable to free enough memory"
-        );
-    }
-
-    /*
-     * Phase 2: Eviction.
-     * Preflight confirmed sufficient capacity.
-     * Remove candidates in LRU order.
-     */
-    for (String candidate : candidates) {
-
-        if (projectedUsage <= maxMemory) {
-            break;
-        }
-
-        Entry candidateEntry = storage.get(candidate);
-
-        if (candidateEntry == null) {
-            evictionPolicy.remove(candidate);
-            continue;
-        }
-
-        if (candidateEntry.isExpired()) {
-            if (storage.remove(candidate, candidateEntry)) {
-                evictionPolicy.remove(candidate);
-
-                projectedUsage = Math.subtractExact(
-                        projectedUsage,
-                        getEntryMemoryBytes(candidate, candidateEntry)
-                );
-            }
-            continue;
-        }
-
-        long candidateBytes =
-                getEntryMemoryBytes(candidate, candidateEntry);
-
-        if (storage.remove(candidate, candidateEntry)) {
-            evictionPolicy.remove(candidate);
-            evictedKeyCount.incrementAndGet();
-
-            projectedUsage = Math.subtractExact(
-                    projectedUsage,
-                    candidateBytes
+        ) > maxMemory) {
+            throw new IllegalStateException(
+                    "Unable to free enough memory"
             );
         }
-    }
 
-    // Defensive invariant check.
-    if (projectedUsage > maxMemory) {
-        throw new IllegalStateException(
-                "Memory limit could not be satisfied"
-        );
-    }
-}
+        for (String candidate : candidates) {
 
+            if (projectedUsage <= maxMemory) {
+                break;
+            }
 
-/**
- * Creates a consistent, independent snapshot of the current store.
- * Expired entries are excluded.
- */
-public SnapshotData createSnapshot() {
+            Entry candidateEntry = storage.get(candidate);
 
-    synchronized (memoryLock) {
-        purgeExpiredEntriesLocked();
-
-        Map<String, Entry> snapshotEntries = new java.util.LinkedHashMap<>();
-
-        for (Map.Entry<String, Entry> item : storage.entrySet()) {
-            snapshotEntries.put(
-                    item.getKey(),
-                    copyEntry(item.getValue()));
-        }
-
-        List<String> accessOrder =
-                evictionPolicy.getKeysInAccessOrder();
-
-        accessOrder = accessOrder.stream()
-                .filter(snapshotEntries::containsKey)
-                .toList();
-
-        return new SnapshotData(snapshotEntries, accessOrder);
-    }
-}
-
-/**
- * Restores a fully validated snapshot.
- *
- * The existing store remains unchanged if validation fails.
- * Expired entries are discarded.
- */
-public void restoreSnapshot(SnapshotData snapshot) {
-
-    Objects.requireNonNull(snapshot, "Snapshot cannot be null");
-
-    synchronized (memoryLock) {
-
-        Map<String, Entry> restoredEntries =
-                new java.util.LinkedHashMap<>();
-
-        long restoredMemory = 0L;
-
-        for (Map.Entry<String, Entry> item
-                : snapshot.getEntries().entrySet()) {
-
-            String key = Objects.requireNonNull(
-                    item.getKey(), "Snapshot key cannot be null");
-
-            Entry entry = Objects.requireNonNull(
-                    item.getValue(), "Snapshot entry cannot be null");
-
-            if (entry.isExpired()) {
+            if (candidateEntry == null) {
+                evictionPolicy.remove(candidate);
                 continue;
             }
 
-            Entry copy = copyEntry(entry);
+            if (candidateEntry.isExpired()) {
+                if (storage.remove(candidate, candidateEntry)) {
+                    evictionPolicy.remove(candidate);
 
-            restoredMemory = Math.addExact(
-                    restoredMemory,
-                    getEntryMemoryBytes(key, copy));
-
-            if (restoredMemory > memoryConfig.getMaxMemoryBytes()) {
-                throw new IllegalStateException(
-                        "Snapshot exceeds configured maximum memory");
+                    projectedUsage = Math.subtractExact(
+                            projectedUsage,
+                            getEntryMemoryBytes(candidate, candidateEntry)
+                    );
+                }
+                continue;
             }
 
-            restoredEntries.put(key, copy);
-        }
+            long candidateBytes =
+                    getEntryMemoryBytes(candidate, candidateEntry);
 
-        // Validate LRU metadata before changing the live store.
-        List<String> restoredOrder = new ArrayList<>();
-        java.util.Set<String> seen = new java.util.HashSet<>();
+            if (storage.remove(candidate, candidateEntry)) {
+                evictionPolicy.remove(candidate);
+                evictedKeyCount.incrementAndGet();
+                evictedKeys.add(candidate);
 
-        for (String key : snapshot.getAccessOrder()) {
-            if (restoredEntries.containsKey(key) && seen.add(key)) {
-                restoredOrder.add(key);
+                projectedUsage = Math.subtractExact(
+                        projectedUsage,
+                        candidateBytes
+                );
             }
         }
 
-        if (restoredOrder.size() != restoredEntries.size()) {
+        if (projectedUsage > maxMemory) {
+            throw new IllegalStateException(
+                    "Memory limit could not be satisfied"
+            );
+        }
+
+        return evictedKeys;
+    }
+
+    public SnapshotData createSnapshot() {
+
+        synchronized (memoryLock) {
+            purgeExpiredEntriesLocked();
+
+            Map<String, Entry> snapshotEntries = new java.util.LinkedHashMap<>();
+
+            for (Map.Entry<String, Entry> item : storage.entrySet()) {
+                snapshotEntries.put(
+                        item.getKey(),
+                        copyEntry(item.getValue()));
+            }
+
+            List<String> accessOrder =
+                    evictionPolicy.getKeysInAccessOrder();
+
+            accessOrder = accessOrder.stream()
+                    .filter(snapshotEntries::containsKey)
+                    .toList();
+
+            return new SnapshotData(snapshotEntries, accessOrder);
+        }
+    }
+
+    public void restoreSnapshot(SnapshotData snapshot) {
+
+        Objects.requireNonNull(snapshot, "Snapshot cannot be null");
+
+        synchronized (memoryLock) {
+
+            Map<String, Entry> restoredEntries =
+                    new java.util.LinkedHashMap<>();
+
+            long restoredMemory = 0L;
+
+            for (Map.Entry<String, Entry> item
+                    : snapshot.getEntries().entrySet()) {
+
+                String key = Objects.requireNonNull(
+                        item.getKey(), "Snapshot key cannot be null");
+
+                Entry entry = Objects.requireNonNull(
+                        item.getValue(), "Snapshot entry cannot be null");
+
+                if (entry.isExpired()) {
+                    continue;
+                }
+
+                Entry copy = copyEntry(entry);
+
+                restoredMemory = Math.addExact(
+                        restoredMemory,
+                        getEntryMemoryBytes(key, copy));
+
+                if (restoredMemory > memoryConfig.getMaxMemoryBytes()) {
+                    throw new IllegalStateException(
+                            "Snapshot exceeds configured maximum memory");
+                }
+
+                restoredEntries.put(key, copy);
+            }
+
+            List<String> restoredOrder = new ArrayList<>();
+            java.util.Set<String> seen = new java.util.HashSet<>();
+
+            for (String key : snapshot.getAccessOrder()) {
+                if (restoredEntries.containsKey(key) && seen.add(key)) {
+                    restoredOrder.add(key);
+                }
+            }
+
+            if (restoredOrder.size() != restoredEntries.size()) {
+                throw new IllegalArgumentException(
+                        "Snapshot access order is incomplete");
+            }
+
+            storage.clear();
+            evictionPolicy.clear();
+
+            storage.putAll(restoredEntries);
+
+            for (String key : restoredOrder) {
+                evictionPolicy.recordAccess(key);
+            }
+        }
+    }
+
+    /**
+     * Replays validated WAL records onto the in-memory store without
+     * re-appending them to the WAL.
+     *
+     * Expired PUT entries are skipped and removed if already present.
+     */
+    public int replayWal(WalReadResult walResult) {
+        Objects.requireNonNull(walResult, "WAL read result cannot be null");
+
+        int replayedRecords = 0;
+
+        synchronized (memoryLock) {
+            WALManager previousWal = this.walManager;
+            this.walManager = null;
+
+            try {
+                for (WalRecord record : walResult.getRecords()) {
+                    for (WalTransaction.Operation op : record.getTransaction().getOperations()) {
+                        String key = op.getKey();
+
+                        switch (op.getType()) {
+                            case PUT -> {
+                                Entry entry = op.getEntry();
+                                if (entry == null || entry.isExpired()) {
+                                    storage.remove(key);
+                                    evictionPolicy.remove(key);
+                                } else {
+                                    Entry copy = copyEntry(entry);
+                                    storage.put(key, copy);
+                                    evictionPolicy.recordAccess(key);
+                                }
+                            }
+                            case DELETE -> {
+                                storage.remove(key);
+                                evictionPolicy.remove(key);
+                            }
+                            case ACCESS -> {
+                                if (storage.containsKey(key)) {
+                                    evictionPolicy.recordAccess(key);
+                                }
+                            }
+                        }
+                    }
+                    replayedRecords++;
+                }
+            } finally {
+                this.walManager = previousWal;
+            }
+        }
+
+        return replayedRecords;
+    }
+
+    private Entry copyEntry(Entry entry) {
+
+        Value value = entry.getValue();
+        Value copy;
+
+        if (value instanceof StringValue stringValue) {
+            copy = new StringValue(stringValue.getValue());
+
+        } else if (value instanceof ListValue listValue) {
+            ListValue listCopy = new ListValue();
+
+            for (String item : listValue.range(0, -1)) {
+                listCopy.addLast(item);
+            }
+
+            copy = listCopy;
+
+        } else if (value instanceof SetValue setValue) {
+            SetValue setCopy = new SetValue();
+
+            for (String member : setValue.members()) {
+                setCopy.add(member);
+            }
+
+            copy = setCopy;
+
+        } else if (value instanceof HashValue hashValue) {
+            HashValue hashCopy = new HashValue();
+
+            hashValue.entries().forEach(hashCopy::put);
+
+            copy = hashCopy;
+
+        } else {
             throw new IllegalArgumentException(
-                    "Snapshot access order is incomplete");
+                    "Unsupported snapshot value type");
         }
 
-        // All validation is complete. Publish the restored state.
-        storage.clear();
-        evictionPolicy.clear();
-
-        storage.putAll(restoredEntries);
-
-        for (String key : restoredOrder) {
-            evictionPolicy.recordAccess(key);
-        }
-
-        // Restoration is not an eviction event.
+        return new Entry(copy, entry.getExpiresAtMillis());
     }
-}
-
-/**
- * Deep-copies an Entry and its underlying Value.
- */
-private Entry copyEntry(Entry entry) {
-
-    Value value = entry.getValue();
-    Value copy;
-
-    if (value instanceof StringValue stringValue) {
-        copy = new StringValue(stringValue.getValue());
-
-    } else if (value instanceof ListValue listValue) {
-        ListValue listCopy = new ListValue();
-
-        for (String item : listValue.range(0, -1)) {
-            listCopy.addLast(item);
-        }
-
-        copy = listCopy;
-
-    } else if (value instanceof SetValue setValue) {
-        SetValue setCopy = new SetValue();
-
-        for (String member : setValue.members()) {
-            setCopy.add(member);
-        }
-
-        copy = setCopy;
-
-    } else if (value instanceof HashValue hashValue) {
-        HashValue hashCopy = new HashValue();
-
-        hashValue.entries().forEach(hashCopy::put);
-
-        copy = hashCopy;
-
-    } else {
-        throw new IllegalArgumentException(
-                "Unsupported snapshot value type");
-    }
-
-    return new Entry(copy, entry.getExpiresAtMillis());
-}
-
-
 }

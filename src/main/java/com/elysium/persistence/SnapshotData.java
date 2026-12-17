@@ -17,13 +17,32 @@ public final class SnapshotData {
 
     private final Map<String, Entry> entries;
     private final List<String> accessOrder;
+    private final long lastWalSequenceNumber;
+
+    /**
+     * Backward-compatible constructor.
+     * Snapshots created without WAL metadata represent sequence zero.
+     */
+    public SnapshotData(
+            Map<String, Entry> entries,
+            List<String> accessOrder
+    ) {
+        this(entries, accessOrder, 0L);
+    }
 
     public SnapshotData(
             Map<String, Entry> entries,
-            List<String> accessOrder) {
-
+            List<String> accessOrder,
+            long lastWalSequenceNumber
+    ) {
         Objects.requireNonNull(entries, "Entries cannot be null");
         Objects.requireNonNull(accessOrder, "Access order cannot be null");
+
+        if (lastWalSequenceNumber < 0) {
+            throw new IllegalArgumentException(
+                    "WAL sequence number cannot be negative"
+            );
+        }
 
         Map<String, Entry> copiedEntries = new LinkedHashMap<>();
 
@@ -35,6 +54,7 @@ public final class SnapshotData {
 
         this.entries = Map.copyOf(copiedEntries);
         this.accessOrder = List.copyOf(accessOrder);
+        this.lastWalSequenceNumber = lastWalSequenceNumber;
     }
 
     public Map<String, Entry> getEntries() {
@@ -48,6 +68,10 @@ public final class SnapshotData {
 
     public List<String> getAccessOrder() {
         return accessOrder;
+    }
+
+    public long getLastWalSequenceNumber() {
+        return lastWalSequenceNumber;
     }
 
     private static Entry deepCopy(Entry entry) {
@@ -76,7 +100,8 @@ public final class SnapshotData {
         } else {
             throw new IllegalArgumentException(
                     "Unsupported snapshot value type: "
-                            + value.getClass().getName());
+                            + value.getClass().getName()
+            );
         }
 
         return new Entry(copy, entry.getExpiresAtMillis());
