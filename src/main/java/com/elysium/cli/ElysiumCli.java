@@ -107,7 +107,10 @@ public class ElysiumCli {
                     args < 3 ? "ERR wrong number of arguments for 'HSET'. Usage: HSET <key> <field> <value>" : null;
             case "HGET" ->
                     args != 2 ? "ERR wrong number of arguments for 'HGET'. Usage: HGET <key> <field>" : null;
+            case "AUTH" ->
+                    args != 1 ? "ERR wrong number of arguments for 'AUTH'. Usage: AUTH <password>" : null;
             case "HELLO", "PING" -> null;
+            
             default -> "ERR unknown command '" + name + "'. Type HELP for available commands.";
         };
     }
