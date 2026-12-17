@@ -1,0 +1,10 @@
+target/
+data/
+.git/
+.github/
+.gitignore
+docs/
+elysium-dashboard/node_modules/
+elysium-dashboard/dist/
+*.md
+*.log
